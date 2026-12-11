@@ -42,6 +42,8 @@ use components::*;
 
 fn main() {
     let config = frame::MatchConfig::load();
+    // vor allem anderen: Gelände, Wegenetz und Sicht richten sich nach der Kartengröße
+    components::set_map_scale(config.map_scale());
     let low_mem = low_memory_mode();
     let mut app = App::new();
     app

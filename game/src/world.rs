@@ -2,7 +2,7 @@ use crate::components::*;
 use crate::fx::FxKit;
 use crate::models::{self, ModelKit};
 use crate::resources;
-use crate::terrain::{self, FIELDS};
+use crate::terrain::{self, fields};
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 
@@ -59,25 +59,25 @@ pub fn setup_world(
     });
     const CHUNKS: usize = 5;
     let chunk_of = |p: Vec3| {
-        let f = |v: f32| (((v + terrain::TERRAIN_HALF) / (2.0 * terrain::TERRAIN_HALF) * CHUNKS as f32) as usize).min(CHUNKS - 1);
+        let f = |v: f32| (((v + terrain::terrain_half()) / (2.0 * terrain::terrain_half()) * CHUNKS as f32) as usize).min(CHUNKS - 1);
         f(p.z) * CHUNKS + f(p.x)
     };
     let mut chunks: Vec<Option<Mesh>> = (0..CHUNKS * CHUNKS).map(|_| None).collect();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut placed = 0;
-    while placed < 230 {
+    while placed < (230.0 * map_scale()) as usize {
         let edge_zone = placed >= 140;
-        let lim = if edge_zone { terrain::TERRAIN_HALF - 8.0 } else { MAP_HALF - 3.0 };
+        let lim = if edge_zone { terrain::terrain_half() - 8.0 } else { map_half() - 3.0 };
         let x = rng.range(-lim, lim);
         let z = rng.range(-lim, lim);
         let p = Vec3::new(x, 0.0, z);
-        if edge_zone && x.abs().max(z.abs()) < MAP_HALF {
+        if edge_zone && x.abs().max(z.abs()) < map_half() {
             continue;
         }
-        if p.distance(PLAYER_HQ_POS) < 17.0 || p.distance(ENEMY_HQ_POS) < 17.0 {
+        if p.distance(player_hq()) < 17.0 || p.distance(enemy_hq()) < 17.0 {
             continue;
         }
-        if FIELDS.iter().any(|(f, _, _)| p.distance(*f) < 6.0) || terrain::track_weight(x, z) > 0.1 {
+        if fields().any(|(f, _, _)| p.distance(f) < 6.0) || terrain::track_weight(x, z) > 0.1 {
             continue;
         }
         placed += 1;
@@ -103,11 +103,11 @@ pub fn setup_world(
     }
     // Kiesel: viele kleine Steine, gehäuft an Hangfüßen, Wegrändern und in Kratern
     let mut pebbles = 0;
-    while pebbles < 700 {
-        let x = rng.range(-MAP_HALF, MAP_HALF);
-        let z = rng.range(-MAP_HALF, MAP_HALF);
+    while pebbles < (700.0 * map_scale()) as usize {
+        let x = rng.range(-map_half(), map_half());
+        let z = rng.range(-map_half(), map_half());
         let p = Vec3::new(x, 0.0, z);
-        if p.distance(PLAYER_HQ_POS) < 12.0 || p.distance(ENEMY_HQ_POS) < 12.0 || FIELDS.iter().any(|(f, _, _)| p.distance(*f) < 4.0) {
+        if p.distance(player_hq()) < 12.0 || p.distance(enemy_hq()) < 12.0 || fields().any(|(f, _, _)| p.distance(f) < 4.0) {
             continue;
         }
         let w = terrain::weights_at(x, z);
@@ -144,12 +144,12 @@ pub fn setup_world(
     ];
     let mut formations = 0;
     let mut tries = 0;
-    while formations < 18 && tries < 2000 {
+    while formations < (18.0 * map_scale()) as usize && tries < 4000 {
         tries += 1;
-        let x = rng.range(-MAP_HALF - 24.0, MAP_HALF + 24.0);
-        let z = rng.range(-MAP_HALF - 24.0, MAP_HALF + 24.0);
+        let x = rng.range(-map_half() - 24.0, map_half() + 24.0);
+        let z = rng.range(-map_half() - 24.0, map_half() + 24.0);
         let edge = x.abs().max(z.abs());
-        if !(MAP_HALF + 2.0..MAP_HALF + 24.0).contains(&edge) {
+        if !(map_half() + 2.0..map_half() + 24.0).contains(&edge) {
             continue;
         }
         let base = terrain::on_ground(Vec3::new(x, 0.0, z));
@@ -186,7 +186,7 @@ pub fn setup_world(
     }
 
     // Rohstofffelder
-    for (i, (pos, kind, amount)) in FIELDS.into_iter().enumerate() {
+    for (i, (pos, kind, amount)) in fields().enumerate() {
         let root = commands
             .spawn((
                 Transform::from_translation(terrain::on_ground(pos)),
@@ -208,7 +208,7 @@ pub fn setup_world(
 /// Hauptquartiere und Startarmeen beider Seiten
 pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit) {
     // Hauptquartiere
-    for (team, pos) in [(PLAYER, PLAYER_HQ_POS), (ENEMY, ENEMY_HQ_POS)] {
+    for (team, pos) in [(PLAYER, player_hq()), (ENEMY, enemy_hq())] {
         let facing = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
         let hq = commands
             .spawn((
@@ -227,13 +227,13 @@ pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit) {
     // Startarmeen
     for i in 0..2 {
         let o = i as f32 * 2.8;
-        spawn_unit(commands, kit, PLAYER, UnitKind::Sammler, PLAYER_HQ_POS + Vec3::new(7.0 + o, 0.0, -7.0));
-        spawn_unit(commands, kit, ENEMY, UnitKind::Sammler, ENEMY_HQ_POS + Vec3::new(-7.0 - o, 0.0, 7.0));
+        spawn_unit(commands, kit, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(7.0 + o, 0.0, -7.0));
+        spawn_unit(commands, kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - o, 0.0, 7.0));
     }
     for i in 0..3 {
         let o = i as f32 * 2.8;
-        spawn_unit(commands, kit, PLAYER, UnitKind::Panzer, PLAYER_HQ_POS + Vec3::new(9.0 + o, 0.0, -1.0));
-        spawn_unit(commands, kit, ENEMY, UnitKind::Panzer, ENEMY_HQ_POS + Vec3::new(-9.0 - o, 0.0, 1.0));
+        spawn_unit(commands, kit, PLAYER, UnitKind::Panzer, player_hq() + Vec3::new(9.0 + o, 0.0, -1.0));
+        spawn_unit(commands, kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - o, 0.0, 1.0));
     }
 }
 

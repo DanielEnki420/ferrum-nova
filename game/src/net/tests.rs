@@ -6,7 +6,7 @@ use crate::fx::FxEvent;
 use crate::models::ModelKit;
 use crate::orders::{Alerts, MoveKind};
 use crate::sim::{self, SimClock, SimHash, SimRules};
-use crate::terrain::{self, FIELDS};
+use crate::terrain::{self, fields};
 use crate::units::Snapshot;
 use bevy::ecs::system::RunSystemOnce;
 use std::collections::VecDeque;
@@ -38,7 +38,7 @@ fn duel_app() -> App {
         let world = app.world_mut();
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut c = Commands::new(&mut queue, world);
-        for (pos, kind, amount) in FIELDS {
+        for (pos, kind, amount) in fields() {
             c.spawn((Transform::from_translation(terrain::on_ground(pos)), Visibility::default(), ResourceNode { kind, amount, max: amount }));
         }
         crate::world::spawn_start_forces(&mut c, &kit);
@@ -55,8 +55,8 @@ fn script(world: &mut World, team: Team, tick: u32) -> Vec<Cmd> {
     let mut own: Vec<(NetId, bool)> = q.iter(world).filter(|r| *r.1 == team).map(|r| (*r.0, r.3)).collect();
     own.sort();
     let armed: Vec<NetId> = own.iter().filter(|r| r.1).map(|r| r.0).collect();
-    let enemy_hq = if team == PLAYER { ENEMY_HQ_POS } else { PLAYER_HQ_POS };
-    let home = if team == PLAYER { PLAYER_HQ_POS } else { ENEMY_HQ_POS };
+    let target_hq = if team == PLAYER { enemy_hq() } else { player_hq() };
+    let home = if team == PLAYER { player_hq() } else { enemy_hq() };
     let dir = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
     if tick.is_multiple_of(25) {
         cmds.push(Cmd::Produce { kind: if tick.is_multiple_of(75) { UnitKind::Spaeher } else { UnitKind::Panzer } });
@@ -74,7 +74,7 @@ fn script(world: &mut World, team: Team, tick: u32) -> Vec<Cmd> {
         cmds.push(Cmd::Move { units: armed.clone(), target: mid, line: Some((mid - side, mid + side)), kind: MoveKind::Move, queue: false });
     }
     if tick >= 300 && tick.is_multiple_of(100) && !armed.is_empty() {
-        cmds.push(Cmd::Move { units: armed.clone(), target: enemy_hq, line: None, kind: MoveKind::AttackMove, queue: false });
+        cmds.push(Cmd::Move { units: armed.clone(), target: target_hq, line: None, kind: MoveKind::AttackMove, queue: false });
     }
     if tick == 500 && armed.len() > 2 {
         cmds.push(Cmd::Hold { units: armed[..1].to_vec() });
@@ -421,7 +421,7 @@ fn structures_of(app: &mut App, kind: BuildingKind) -> Vec<(Vec3, Team, Option<f
 #[test]
 fn demolish_refunds_half_once() {
     let mut app = duel_app();
-    let pos = PLAYER_HQ_POS + Vec3::new(12.0, 0.0, -2.0);
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
     let (_, tower) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, pos);
     let before = app.world().resource::<Stock>().0;
     // der Gegner darf fremde Gebäude nicht abreißen
@@ -448,13 +448,13 @@ fn demolish_refunds_half_once() {
 #[test]
 fn relocate_moves_and_rebuilds() {
     let mut app = duel_app();
-    let pos = PLAYER_HQ_POS + Vec3::new(12.0, 0.0, -2.0);
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
     let (_, tower) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, pos);
     let before = app.world().resource::<Stock>().0;
     // auf das Hauptquartier: verweigert
-    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: tower, pos: PLAYER_HQ_POS, rot: None })]);
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: tower, pos: player_hq(), rot: None })]);
     // vom Gegner: verweigert
-    let to = PLAYER_HQ_POS + Vec3::new(2.0, 0.0, -13.0);
+    let to = player_hq() + Vec3::new(2.0, 0.0, -13.0);
     run(&mut app, vec![(ENEMY, Cmd::Relocate { building: tower, pos: to, rot: None })]);
     let towers = structures_of(&mut app, BuildingKind::Geschuetzturm);
     assert_eq!(towers.len(), 1);

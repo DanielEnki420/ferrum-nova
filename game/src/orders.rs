@@ -276,7 +276,7 @@ pub fn group_marker(c: &mut Commands, target: Vec3, line: Option<(Vec3, Vec3)>, 
 }
 
 fn clamp_map(p: Vec3) -> Vec3 {
-    let lim = MAP_HALF - 2.0;
+    let lim = map_half() - 2.0;
     Vec3::new(p.x.clamp(-lim, lim), p.y, p.z.clamp(-lim, lim))
 }
 

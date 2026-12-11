@@ -58,13 +58,13 @@ impl Default for VaarMemory {
 
 /// Richtung quer zur Achse der beiden HQs (zeigt nach Nordwest)
 fn flank_axis() -> Vec3 {
-    let a = flat(PLAYER_HQ_POS - ENEMY_HQ_POS).normalize();
+    let a = flat(player_hq() - enemy_hq()).normalize();
     Vec3::new(a.z, 0.0, -a.x) * -1.0
 }
 
 /// Wo liegt ein Punkt quer zur Achse? -1..1
 pub fn lateral(p: Vec3) -> f32 {
-    flat(p - ENEMY_HQ_POS).normalize_or_zero().dot(flank_axis())
+    flat(p - enemy_hq()).normalize_or_zero().dot(flank_axis())
 }
 
 pub fn flank_name(side: f32) -> &'static str {
@@ -196,7 +196,7 @@ impl VaarMemory {
 
     /// Richtung von VAARs HQ, aus der ein Angriff erwartet wird
     pub fn expected_front(&self) -> Option<Vec3> {
-        let to_player = flat(PLAYER_HQ_POS - ENEMY_HQ_POS).normalize();
+        let to_player = flat(player_hq() - enemy_hq()).normalize();
         self.expected_side().map(|s| (to_player + flank_axis() * s).normalize())
     }
 
@@ -497,9 +497,9 @@ mod tests {
 
     #[test]
     fn flanks_are_named_from_vaars_point_of_view() {
-        let nw = ENEMY_HQ_POS + flank_axis() * 20.0;
+        let nw = enemy_hq() + flank_axis() * 20.0;
         assert!(lateral(nw) > 0.9 && flank_name(lateral(nw)) == "Nordwest-Flanke");
         assert!(flank_axis().x < 0.0 && flank_axis().z < 0.0, "Nordwest: -x, -z");
-        assert!(lateral(PLAYER_HQ_POS).abs() < 1e-4);
+        assert!(lateral(player_hq()).abs() < 1e-4);
     }
 }

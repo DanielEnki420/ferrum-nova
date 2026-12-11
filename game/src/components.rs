@@ -496,9 +496,30 @@ impl Rng {
     }
 }
 
-pub const MAP_HALF: f32 = 70.0;
-pub const PLAYER_HQ_POS: Vec3 = Vec3::new(-45.0, 0.0, 45.0);
-pub const ENEMY_HQ_POS: Vec3 = Vec3::new(45.0, 0.0, -45.0);
+/// Kartengröße als Faktor auf die kleine Karte (1 = 140 m). Wird einmal beim Programmstart aus der
+/// Partie-Einstellung gesetzt (main.rs), bevor irgendetwas gebaut wird, und danach nur gelesen.
+static MAP_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+pub fn map_scale() -> f32 {
+    f32::from_bits(MAP_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_map_scale(s: f32) {
+    MAP_SCALE.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Halbe Kantenlänge des Spielfelds (m)
+pub fn map_half() -> f32 {
+    70.0 * map_scale()
+}
+
+pub fn player_hq() -> Vec3 {
+    Vec3::new(-45.0, 0.0, 45.0) * map_scale()
+}
+
+pub fn enemy_hq() -> Vec3 {
+    Vec3::new(45.0, 0.0, -45.0) * map_scale()
+}
 
 pub fn flat(v: Vec3) -> Vec3 {
     Vec3::new(v.x, 0.0, v.z)

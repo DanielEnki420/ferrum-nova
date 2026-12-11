@@ -6,7 +6,7 @@ use crate::components::*;
 use crate::construction::{can_place, construct, place_buildings, PlaceRequest, Site};
 use crate::fx::FxEvent;
 use crate::models::ModelKit;
-use crate::terrain::{self, FIELDS};
+use crate::terrain::{self, fields};
 use crate::units::{enqueue_builds, harvest, movement, separation, snapshot, BuildRequest, Snapshot};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -42,7 +42,7 @@ fn spawn_hq(app: &mut App, team: Team, pos: Vec3) {
 }
 
 fn spawn_fields(app: &mut App) {
-    for (pos, kind, amount) in FIELDS {
+    for (pos, kind, amount) in fields() {
         app.world_mut().spawn((Transform::from_translation(terrain::on_ground(pos)), ResourceNode { kind, amount, max: amount }));
     }
 }
@@ -53,7 +53,7 @@ fn sammler_unloads_at_refinery() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, (snapshot, movement, harvest).chain());
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
+    spawn_hq(&mut app, PLAYER, player_hq());
     spawn_fields(&mut app);
 
     // Raffinerie am Ferritfeld (-15, 15), gut 40 m vom HQ entfernt
@@ -104,7 +104,7 @@ fn unfinished_refinery_is_ignored() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, harvest);
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
+    spawn_hq(&mut app, PLAYER, player_hq());
     app.world_mut().spawn((
         Transform::from_translation(Vec3::new(-21.0, 0.0, 21.0)),
         PLAYER,
@@ -123,7 +123,7 @@ fn unfinished_refinery_is_ignored() {
         .id();
     app.update();
     let target = app.world().get::<MoveTo>(sammler).expect("Sammler fährt los").0;
-    assert!(flat(target).distance(flat(PLAYER_HQ_POS)) < 0.5, "Ziel sollte das HQ sein, ist aber {target}");
+    assert!(flat(target).distance(flat(player_hq())) < 0.5, "Ziel sollte das HQ sein, ist aber {target}");
 }
 
 /// Die Gegner-KI errichtet im Lauf von gut fünf Minuten Raffinerie, Geschütztürme, Fabrik und
@@ -133,8 +133,8 @@ fn ai_builds_its_base() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [5000, 5000]]));
     app.add_systems(Update, (enemy_ai, enqueue_builds, place_buildings, construct).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_hq(&mut app, PLAYER, player_hq());
     spawn_fields(&mut app);
 
     for _ in 0..3200 {
@@ -160,7 +160,7 @@ fn ai_builds_its_base() {
         .iter(world)
         .map(|(t, b, team)| (t.translation, Site { pos: t.translation, radius: b.radius, team: *team, wall: false, gate: false }))
         .collect();
-    let nodes: Vec<Vec3> = FIELDS.iter().map(|f| f.0).collect();
+    let nodes: Vec<Vec3> = fields().map(|f| f.0).collect();
     for (kind, pos, _) in &built {
         let others: Vec<Site> = sites.iter().filter(|(p, _)| p.distance(*pos) > 0.01).map(|(_, s)| *s).collect();
         assert!(can_place(*kind, *pos, ENEMY, &others, &nodes), "{kind:?} bei {pos} steht ungültig");
@@ -168,10 +168,10 @@ fn ai_builds_its_base() {
     // Die Raffinerien liegen näher an einem Feld als das HQ
     let nearest = |p: Vec3| nodes.iter().map(|n| flat(*n).distance(flat(p))).fold(f32::MAX, f32::min);
     for r in built.iter().filter(|b| b.0 == BuildingKind::Raffinerie) {
-        assert!(nearest(r.1) < nearest(ENEMY_HQ_POS), "Raffinerie bei {} liegt nicht näher am Feld", r.1);
+        assert!(nearest(r.1) < nearest(enemy_hq()), "Raffinerie bei {} liegt nicht näher am Feld", r.1);
     }
     // Der Außenposten weit vor dem HQ hat einen Geschützturm in der Nähe
-    let outpost = built.iter().find(|b| b.0 == BuildingKind::Raffinerie && b.1.distance(ENEMY_HQ_POS) > 30.0).expect("kein Außenposten").1;
+    let outpost = built.iter().find(|b| b.0 == BuildingKind::Raffinerie && b.1.distance(enemy_hq()) > 30.0).expect("kein Außenposten").1;
     assert!(
         built.iter().any(|b| b.0 == BuildingKind::Geschuetzturm && b.1.distance(outpost) < 14.0),
         "Außenposten ohne Geschützturm: {built:?}"
@@ -190,8 +190,8 @@ fn destroyed_building_collapses_into_rubble() {
     let mut images = Assets::<Image>::default();
     app.insert_resource(FxKit::new(&mut meshes, &mut mats, &mut images));
     app.add_systems(Update, (deaths, check_outcome, update_collapse).chain());
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    spawn_hq(&mut app, ENEMY, enemy_hq());
     let mut q = app.world_mut().query::<(&Team, &mut Health)>();
     for (team, mut h) in q.iter_mut(app.world_mut()) {
         if *team == PLAYER {
@@ -275,13 +275,13 @@ fn harvester_flees_from_attackers() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, (snapshot, enemy_ai, movement).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
     let field = Vec3::new(28.0, 0.0, -50.0);
     let sammler = unit(&mut app, ENEMY, UnitKind::Sammler, field + Vec3::new(2.0, 0.0, 0.0), 1.0);
     let raider = unit(&mut app, PLAYER, UnitKind::Panzer, field + Vec3::new(-6.0, 0.0, 0.0), 1.0);
     app.update();
     let target = app.world().get::<MoveTo>(sammler).expect("Sammler flieht nicht").0;
-    assert!(flat(target).distance(flat(ENEMY_HQ_POS)) < 1.0, "flieht nicht zum HQ, sondern nach {target}");
+    assert!(flat(target).distance(flat(enemy_hq())) < 1.0, "flieht nicht zum HQ, sondern nach {target}");
     let d0 = flat(pos_of(&app, sammler)).distance(flat(pos_of(&app, raider)));
     for _ in 0..20 {
         app.update();
@@ -296,7 +296,7 @@ fn reserve_defends_base() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, (snapshot, enemy_ai).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
     let rally = crate::ai::rally();
     let guards: Vec<Entity> = (0..3)
         .map(|i| {
@@ -305,7 +305,7 @@ fn reserve_defends_base() {
             e
         })
         .collect();
-    let raid = ENEMY_HQ_POS + Vec3::new(-6.0, 0.0, 18.0);
+    let raid = enemy_hq() + Vec3::new(-6.0, 0.0, 18.0);
     unit(&mut app, PLAYER, UnitKind::Panzer, raid, 1.0);
     app.update();
     assert!(app.world().resource::<AiState>().threat.is_some(), "Bedrohung nicht erkannt");
@@ -323,8 +323,8 @@ fn wave_gathers_advances_and_retreats() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, (snapshot, enemy_ai, movement, separation).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_hq(&mut app, PLAYER, player_hq());
     app.world_mut().resource_mut::<AiState>().next_attack = 0.0;
     let rally = crate::ai::rally();
     let kinds = [UnitKind::Panzer, UnitKind::Panzer, UnitKind::Werfer, UnitKind::Bollwerk, UnitKind::Spaeher];
@@ -352,7 +352,7 @@ fn wave_gathers_advances_and_retreats() {
     assert_eq!(ai.wave.as_ref().map(|w| w.phase), Some(WavePhase::Advance), "Welle rückt nicht vor");
     let pts: Vec<Vec3> = army.iter().map(|e| flat(pos_of(&app, *e))).collect();
     let centroid = pts.iter().sum::<Vec3>() / pts.len() as f32;
-    assert!(centroid.distance(flat(ENEMY_HQ_POS)) > flat(rally).distance(flat(ENEMY_HQ_POS)) + 15.0, "Welle kommt nicht voran: {centroid}");
+    assert!(centroid.distance(flat(enemy_hq())) > flat(rally).distance(flat(enemy_hq())) + 15.0, "Welle kommt nicht voran: {centroid}");
     let spread = pts.iter().map(|p| p.distance(centroid)).fold(0.0, f32::max);
     assert!(spread < 14.0, "Welle zerfasert: größter Abstand {spread}");
 
@@ -376,8 +376,8 @@ fn wave_gathers_advances_and_retreats() {
 fn damaged_unit_retreats_and_repairs() {
     let mut app = app();
     app.add_systems(Update, (snapshot, ai_tactics, movement, repair).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
-    let tank = unit(&mut app, ENEMY, UnitKind::Panzer, ENEMY_HQ_POS + Vec3::new(-25.0, 0.0, 25.0), 0.2);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    let tank = unit(&mut app, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-25.0, 0.0, 25.0), 0.2);
     app.update();
     assert!(app.world().get::<AiRetreat>(tank).is_some(), "kein Rückzug");
     for _ in 0..500 {
@@ -386,7 +386,7 @@ fn damaged_unit_retreats_and_repairs() {
     let h = app.world().get::<Health>(tank).unwrap();
     assert!(h.hp / h.max > 0.85, "nicht repariert: {}/{}", h.hp, h.max);
     assert!(app.world().get::<AiRetreat>(tank).is_none(), "bleibt im Rückzug");
-    assert!(flat(pos_of(&app, tank)).distance(flat(ENEMY_HQ_POS)) < crate::units::REPAIR_RANGE);
+    assert!(flat(pos_of(&app, tank)).distance(flat(enemy_hq())) < crate::units::REPAIR_RANGE);
 }
 
 /// Haubitzen weichen bewaffneten Gegnern aus, die ihnen zu nahe kommen
@@ -410,9 +410,9 @@ fn scout_explores_and_remembers() {
     let mut app = app();
     app.insert_resource(Stock([[0, 0], [0, 0]]));
     app.add_systems(Update, (snapshot, enemy_ai, movement).chain());
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
-    let scout = unit(&mut app, ENEMY, UnitKind::Spaeher, ENEMY_HQ_POS + Vec3::new(-6.0, 0.0, 6.0), 1.0);
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let scout = unit(&mut app, ENEMY, UnitKind::Spaeher, enemy_hq() + Vec3::new(-6.0, 0.0, 6.0), 1.0);
     // ein Spielerturm am mittleren Ferritfeld, weit außer Sicht der Basis
     let turret = app
         .world_mut()
@@ -458,20 +458,20 @@ fn match_app(diff: Option<crate::frame::Difficulty>) -> App {
         )
             .chain(),
     );
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
-    spawn_hq(&mut app, ENEMY, ENEMY_HQ_POS);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    spawn_hq(&mut app, ENEMY, enemy_hq());
     spawn_fields(&mut app);
     app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
         let mut c = world.commands();
         for i in 0..2 {
             let o = i as f32 * 2.8;
-            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Sammler, PLAYER_HQ_POS + Vec3::new(7.0 + o, 0.0, -7.0));
-            spawn_unit(&mut c, &kit, ENEMY, UnitKind::Sammler, ENEMY_HQ_POS + Vec3::new(-7.0 - o, 0.0, 7.0));
+            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(7.0 + o, 0.0, -7.0));
+            spawn_unit(&mut c, &kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - o, 0.0, 7.0));
         }
         for i in 0..3 {
             let o = i as f32 * 2.8;
-            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, PLAYER_HQ_POS + Vec3::new(9.0 + o, 0.0, -1.0));
-            spawn_unit(&mut c, &kit, ENEMY, UnitKind::Panzer, ENEMY_HQ_POS + Vec3::new(-9.0 - o, 0.0, 1.0));
+            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, player_hq() + Vec3::new(9.0 + o, 0.0, -1.0));
+            spawn_unit(&mut c, &kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - o, 0.0, 1.0));
         }
     });
     app.world_mut().flush();
@@ -479,7 +479,7 @@ fn match_app(diff: Option<crate::frame::Difficulty>) -> App {
     app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
         let mut c = world.commands();
         for (x, z) in [(12.0, -2.0), (2.0, -12.0), (14.0, -14.0), (-4.0, -8.0)] {
-            let e = crate::construction::spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Geschuetzturm, PLAYER_HQ_POS + Vec3::new(x, 0.0, z), None);
+            let e = crate::construction::spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Geschuetzturm, player_hq() + Vec3::new(x, 0.0, z), None);
             let hp = BuildingKind::Geschuetzturm.hp();
             c.entity(e).remove::<Construction>().insert(Health { hp, max: hp });
         }
@@ -758,7 +758,7 @@ fn stop_clears_all_orders() {
 fn rally_point_directs_new_units() {
     let mut app = app();
     app.add_systems(Update, crate::units::production);
-    spawn_hq(&mut app, PLAYER, PLAYER_HQ_POS);
+    spawn_hq(&mut app, PLAYER, player_hq());
     spawn_fields(&mut app);
     let node = app.world_mut().query_filtered::<Entity, With<ResourceNode>>().iter(app.world()).next().unwrap();
     let rally = Vec3::new(-30.0, 0.0, 30.0);

@@ -80,7 +80,7 @@ pub struct Site {
 
 pub fn can_place(kind: BuildingKind, pos: Vec3, team: Team, sites: &[Site], nodes: &[Vec3]) -> bool {
     let r = kind.radius();
-    let lim = MAP_HALF - 8.0;
+    let lim = map_half() - 8.0;
     if pos.x.abs() > lim || pos.z.abs() > lim {
         return false;
     }

@@ -17,7 +17,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 pub const FOG_TEXTURE: Handle<Image> = uuid_handle!("6f1d2c3a-8b4e-4f7a-9c2d-1e5f3a7b9c11");
 
 /// Zellen je Kante (1 m je Zelle über das ganze Spielfeld)
-pub const N: usize = (2.0 * MAP_HALF) as usize;
+pub fn grid_n() -> usize {
+    (2.0 * map_half()) as usize
+}
 const EXPLORED: f32 = 0.5;
 
 #[derive(Resource)]
@@ -31,17 +33,17 @@ pub struct FogGrid {
 
 impl Default for FogGrid {
     fn default() -> Self {
-        Self { explored: vec![false; N * N], visible: vec![false; N * N], shown: vec![0.0; N * N], fresh: true }
+        Self { explored: vec![false; grid_n() * grid_n()], visible: vec![false; grid_n() * grid_n()], shown: vec![0.0; grid_n() * grid_n()], fresh: true }
     }
 }
 
 pub fn cell(p: Vec3) -> Option<usize> {
-    let x = (p.x + MAP_HALF).floor();
-    let z = (p.z + MAP_HALF).floor();
-    if x < 0.0 || z < 0.0 || x >= N as f32 || z >= N as f32 {
+    let x = (p.x + map_half()).floor();
+    let z = (p.z + map_half()).floor();
+    if x < 0.0 || z < 0.0 || x >= grid_n() as f32 || z >= grid_n() as f32 {
         return None;
     }
-    Some(z as usize * N + x as usize)
+    Some(z as usize * grid_n() + x as usize)
 }
 
 impl FogGrid {
@@ -72,21 +74,21 @@ impl FogGrid {
 
 /// Alle Zellen in einem Kreis
 pub fn circle(p: Vec3, r: f32, mut f: impl FnMut(usize)) {
-    let (cx, cz) = (p.x + MAP_HALF, p.z + MAP_HALF);
+    let (cx, cz) = (p.x + map_half(), p.z + map_half());
     if cx + r < 0.0 || cz + r < 0.0 {
         return;
     }
     let x0 = (cx - r).floor().max(0.0) as usize;
-    let x1 = ((cx + r).ceil() as usize).min(N - 1);
+    let x1 = ((cx + r).ceil() as usize).min(grid_n() - 1);
     let z0 = (cz - r).floor().max(0.0) as usize;
-    let z1 = ((cz + r).ceil() as usize).min(N - 1);
+    let z1 = ((cz + r).ceil() as usize).min(grid_n() - 1);
     let r2 = r * r;
     for z in z0..=z1 {
         let dz = z as f32 + 0.5 - cz;
         for x in x0..=x1 {
             let dx = x as f32 + 0.5 - cx;
             if dx * dx + dz * dz <= r2 {
-                f(z * N + x);
+                f(z * grid_n() + x);
             }
         }
     }
@@ -116,7 +118,7 @@ pub fn building_sight(b: &Building, weapon: Option<&Weapon>, wall: bool, site: b
 
 pub fn setup_fog(mut images: ResMut<Assets<Image>>) {
     let mut img = Image::new_fill(
-        Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 },
+        Extent3d { width: grid_n() as u32, height: grid_n() as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
         &[0, 0, 0, 255],
         TextureFormat::Rgba8Unorm,
@@ -150,7 +152,7 @@ pub fn update_fog(
     let fresh = std::mem::take(&mut fog.fresh);
     let FogGrid { explored, visible, shown, .. } = &mut *fog;
     let mut changed = fresh;
-    for i in 0..N * N {
+    for i in 0..grid_n() * grid_n() {
         let target = if visible[i] {
             1.0
         } else if explored[i] {

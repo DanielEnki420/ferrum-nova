@@ -22,6 +22,35 @@ pub enum Difficulty {
     Schwer,
 }
 
+/// Kartengröße (components.rs, `map_scale`)
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MapSize {
+    #[default]
+    Klein,
+    Mittel,
+    Gross,
+}
+
+impl MapSize {
+    pub const ALL: [MapSize; 3] = [MapSize::Klein, MapSize::Mittel, MapSize::Gross];
+
+    fn code(self) -> &'static str {
+        match self {
+            MapSize::Klein => "klein",
+            MapSize::Mittel => "mittel",
+            MapSize::Gross => "gross",
+        }
+    }
+    /// Kantenlänge als Faktor auf die kleine Karte (140 m)
+    pub fn scale(self) -> f32 {
+        match self {
+            MapSize::Klein => 1.0,
+            MapSize::Mittel => 1.5,
+            MapSize::Gross => 2.0,
+        }
+    }
+}
+
 impl Difficulty {
     pub const ALL: [Difficulty; 3] = [Difficulty::Leicht, Difficulty::Normal, Difficulty::Schwer];
 
@@ -93,11 +122,22 @@ pub struct MatchConfig {
     pub duell: Option<(String, String)>,
     /// Kolonie-Modus (colony.rs): Aufbauen, Wellen bei jeder Finsternis, `?kolonie=1`
     pub kolonie: bool,
+    /// Kartengröße, `?karte=klein|mittel|gross`
+    pub size: MapSize,
 }
 
 impl MatchConfig {
+    /// Kartengröße dieser Partie: Kampagne und Duell spielen immer auf der kleinen Karte
+    /// (feste Missionskarten, beide Duell-Rechner müssen dieselbe Welt bauen)
+    pub fn map_scale(&self) -> f32 {
+        if self.mission > 0 || self.duell.is_some() { 1.0 } else { self.size.scale() }
+    }
+
     fn query(&self) -> String {
         let mut q = format!("?d={}", self.difficulty.code());
+        if self.size != MapSize::Klein {
+            q += &format!("&karte={}", self.size.code());
+        }
         if self.mission > 0 {
             q += &format!("&m={}", self.mission);
         }
@@ -129,6 +169,11 @@ impl MatchConfig {
                 "m" => cfg.mission = v.parse().unwrap_or(0),
                 "auto" => cfg.autostart = v != "0",
                 "kolonie" => cfg.kolonie = v != "0",
+                "karte" => {
+                    if let Some(s) = MapSize::ALL.into_iter().find(|s| s.code() == v) {
+                        cfg.size = s;
+                    }
+                }
                 "duell" => room = Some(v.to_string()),
                 "k" => key = Some(v.to_string()),
                 _ => {}
@@ -311,6 +356,8 @@ const ACCENT: Color = Color::srgb(0.55, 0.85, 1.0);
 pub enum FrameButton {
     Start,
     Diff(Difficulty),
+    /// Kartengröße wählen
+    Size(MapSize),
     Help,
     Resume,
     Again,
@@ -552,7 +599,16 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
                     button(FrameButton::Diff(Difficulty::Schwer), "Schwer", 120.0),
                 ],
             ),
-            (text(cfg.difficulty.hint(), 13.0, DIM), DiffHint, Node { margin: UiRect::bottom(px(16)), ..default() }),
+            (text(cfg.difficulty.hint(), 13.0, DIM), DiffHint, Node { margin: UiRect::bottom(px(10)), ..default() }),
+            text("Kartengröße (Gefecht und Kolonie)", 14.0, DIM),
+            (
+                Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(16)), ..default() },
+                children![
+                    button(FrameButton::Size(MapSize::Klein), "Klein", 120.0),
+                    button(FrameButton::Size(MapSize::Mittel), "Mittel", 120.0),
+                    button(FrameButton::Size(MapSize::Gross), "Groß", 120.0),
+                ],
+            ),
             button(FrameButton::Help, "Steuerung", 280.0),
             sound_row(),
             era_row(),
@@ -763,7 +819,9 @@ pub fn frame_buttons(
         if over && pressed {
             action = Some(*b);
         }
-        let on = matches!(b, FrameButton::Diff(d) if *d == cfg.difficulty) || (*b == FrameButton::Help && help.0)
+        let on = matches!(b, FrameButton::Diff(d) if *d == cfg.difficulty)
+            || matches!(b, FrameButton::Size(s) if *s == cfg.size)
+            || (*b == FrameButton::Help && help.0)
             || (*b == FrameButton::Sound && prefs.sfx)
             || (*b == FrameButton::Music && prefs.music)
             || (*b == FrameButton::Era && *era != crate::era::Era::Now);
@@ -775,8 +833,14 @@ pub fn frame_buttons(
         FrameButton::Start => {
             help.0 = false;
             let c = cfg.clone();
-            begin(&c, &mut ai, &mut phase);
+            if c.map_scale() != crate::components::map_scale() {
+                // die Welt steht schon in der alten Größe: neu laden und direkt loslegen
+                relaunch(&MatchConfig { autostart: true, ..c });
+            } else {
+                begin(&c, &mut ai, &mut phase);
+            }
         }
+        FrameButton::Size(s) => cfg.size = s,
         FrameButton::Diff(d) => {
             cfg.difficulty = d;
             if let Ok(mut t) = hint.single_mut() {
@@ -1088,7 +1152,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));
@@ -1103,6 +1167,12 @@ mod tests {
         assert_eq!(colony.query(), "?d=normal&auto=1&kolonie=1");
         assert!(MatchConfig::parse(colony.query().trim_start_matches('?').split('&')).kolonie);
         assert!(!MatchConfig::parse("duell=abc&k=def&kolonie=1".split('&')).kolonie);
+        // Kartengröße: gilt im Gefecht, Kampagne und Duell bleiben klein
+        let big = MatchConfig::parse("d=normal&karte=gross".split('&'));
+        assert_eq!((big.size, big.map_scale()), (MapSize::Gross, 2.0));
+        assert!(big.query().contains("karte=gross"));
+        assert_eq!(MatchConfig { mission: 1, ..big.clone() }.map_scale(), 1.0);
+        assert_eq!(MatchConfig::parse("duell=abc&k=def&karte=gross".split('&')).map_scale(), 1.0);
     }
 
     #[test]

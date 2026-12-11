@@ -8,19 +8,37 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, PrimitiveTopology, TextureDimension, TextureFormat};
 
-/// Rohstofffelder: (Position, Art, Menge). Symmetrisch für beide Seiten.
-pub const FIELDS: [(Vec3, ResKind, u32); 7] = [
-    (Vec3::new(-28.0, 0.0, 50.0), ResKind::Ferrit, 1500),
-    (Vec3::new(-50.0, 0.0, 26.0), ResKind::Plasma, 1000),
-    (Vec3::new(-15.0, 0.0, 15.0), ResKind::Ferrit, 2500),
-    (Vec3::new(28.0, 0.0, -50.0), ResKind::Ferrit, 1500),
-    (Vec3::new(50.0, 0.0, -26.0), ResKind::Plasma, 1000),
-    (Vec3::new(15.0, 0.0, -15.0), ResKind::Ferrit, 2500),
-    (Vec3::new(0.0, 0.0, 0.0), ResKind::Plasma, 3000),
+/// Rohstofffelder der Spielerseite in Koordinaten der kleinen Karte: (x, z, Art, Menge, ab Kartengröße).
+/// Die Gegnerseite ist punktgespiegelt, das Feld in der Mitte gibt es nur einmal.
+const FIELD_PLAN: [(f32, f32, ResKind, u32, f32); 7] = [
+    (-28.0, 50.0, ResKind::Ferrit, 3000, 1.0),
+    (-50.0, 26.0, ResKind::Plasma, 2000, 1.0),
+    (-15.0, 15.0, ResKind::Ferrit, 5000, 1.0),
+    (0.0, 0.0, ResKind::Plasma, 6000, 1.0),
+    // mittlere Karte: ein weiteres Ferritfeld je Seite
+    (-45.0, -15.0, ResKind::Ferrit, 4000, 1.5),
+    // große Karte: noch ein Ferritfeld und umkämpftes Plasma in den freien Ecken
+    (-5.0, 48.0, ResKind::Ferrit, 4000, 2.0),
+    (-50.0, -50.0, ResKind::Plasma, 4000, 2.0),
 ];
 
+/// Rohstofffelder dieser Partie: (Position, Art, Menge). Symmetrisch für beide Seiten.
+pub fn fields() -> impl Iterator<Item = (Vec3, ResKind, u32)> + Clone {
+    fields_at(map_scale())
+}
+
+fn fields_at(s: f32) -> impl Iterator<Item = (Vec3, ResKind, u32)> + Clone {
+    FIELD_PLAN.into_iter().filter(move |f| f.4 <= s + 0.01).flat_map(move |(x, z, kind, amount, _)| {
+        let p = Vec3::new(x, 0.0, z) * s;
+        let mirror = (x != 0.0 || z != 0.0).then_some((-p, kind, amount));
+        std::iter::once((p, kind, amount)).chain(mirror)
+    })
+}
+
 /// Halbe Kantenlänge des sichtbaren Geländes (größer als das Spielfeld: Berge am Rand)
-pub const TERRAIN_HALF: f32 = MAP_HALF + 75.0;
+pub fn terrain_half() -> f32 {
+    map_half() + 75.0
+}
 
 // ---------------------------------------------------------------- Rauschen
 
@@ -105,8 +123,8 @@ pub fn track_offset(x: f32, z: f32) -> f32 {
     for mirror in [1.0f32, -1.0] {
         for line in TRACKS {
             for w in line.windows(2) {
-                let a = Vec2::new(w[0].0, w[0].1) * mirror;
-                let b = Vec2::new(w[1].0, w[1].1) * mirror;
+                let a = Vec2::new(w[0].0, w[0].1) * mirror * map_scale();
+                let b = Vec2::new(w[1].0, w[1].1) * mirror * map_scale();
                 let ab = b - a;
                 let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
                 let d = p.distance(a + ab * t);
@@ -129,7 +147,8 @@ pub fn track_weight(x: f32, z: f32) -> f32 {
 pub const CRATERS: [(f32, f32, f32); 4] = [(-8.0, 32.0, 4.2), (32.0, 8.0, 3.6), (-24.0, -30.0, 4.8), (-36.0, 10.0, 3.2)];
 
 fn craters() -> impl Iterator<Item = (Vec2, f32)> {
-    CRATERS.into_iter().flat_map(|(x, z, r)| [(Vec2::new(x, z), r), (Vec2::new(-x, -z), r)])
+    let s = map_scale();
+    CRATERS.into_iter().flat_map(move |(x, z, r)| [(Vec2::new(x, z) * s, r), (Vec2::new(-x, -z) * s, r)])
 }
 
 /// Kraterform: Mulde mit aufgeworfenem Rand. (Höhe, Anteil Krater 0..1)
@@ -153,15 +172,15 @@ fn crater_at(x: f32, z: f32) -> (f32, f32) {
 pub fn height(x: f32, z: f32) -> f32 {
     let rolling = fbm(x * 0.03, z * 0.03, 1, 4) * 1.5 + fbm(x * 0.11, z * 0.11, 7, 2) * 0.3;
     let mut flat = 1.0;
-    for hq in [PLAYER_HQ_POS, ENEMY_HQ_POS] {
+    for hq in [player_hq(), enemy_hq()] {
         flat *= smoothstep(11.0, 20.0, Vec2::new(x - hq.x, z - hq.z).length());
     }
-    for (p, _, _) in FIELDS {
+    for (p, _, _) in fields() {
         flat *= smoothstep(3.0, 8.0, Vec2::new(x - p.x, z - p.z).length());
     }
     let edge = x.abs().max(z.abs());
     let ridge = 1.0 - (fbm(x * 0.045, z * 0.045, 3, 5)).abs();
-    let mountains = smoothstep(MAP_HALF - 8.0, MAP_HALF + 32.0, edge) * (5.0 + ridge * ridge * 26.0);
+    let mountains = smoothstep(map_half() - 8.0, map_half() + 32.0, edge) * (5.0 + ridge * ridge * 26.0);
     let (crater, _) = crater_at(x, z);
     // Wege sind festgefahren und liegen etwas tiefer
     (rolling + crater) * flat + mountains - track_weight(x, z) * 0.12
@@ -186,8 +205,9 @@ pub fn on_ground(p: Vec3) -> Vec3 {
 
 
 pub fn build_mesh() -> Mesh {
-    let step = 1.0;
-    let n = (2.0 * TERRAIN_HALF / step) as usize + 1;
+    // gleich viele Punkte auf jeder Kartengröße (größere Karte: etwas gröberes Netz)
+    let n = 291;
+    let step = 2.0 * terrain_half() / (n - 1) as f32;
     let mut positions = Vec::with_capacity(n * n);
     let mut normals = Vec::with_capacity(n * n);
     let mut uvs = Vec::with_capacity(n * n);
@@ -196,8 +216,8 @@ pub fn build_mesh() -> Mesh {
 
     for iz in 0..n {
         for ix in 0..n {
-            let x = -TERRAIN_HALF + ix as f32 * step;
-            let z = -TERRAIN_HALF + iz as f32 * step;
+            let x = -terrain_half() + ix as f32 * step;
+            let z = -terrain_half() + iz as f32 * step;
             let h = height(x, z);
             let nrm = normal(x, z);
             positions.push([x, h, z]);
@@ -253,7 +273,7 @@ fn splat_weights(x: f32, z: f32, h: f32, nrm: Vec3) -> [f32; 4] {
         * (0.55 + 0.45 * fine);
     // Geröll: Hangfüße, verstreute Flecken, Fahrspuren rund um die Basen
     let mut gravel = smoothstep(0.55, 0.80, fine) * 0.8 + smoothstep(0.08, 0.20, slope) * 0.9;
-    for hq in [PLAYER_HQ_POS, ENEMY_HQ_POS] {
+    for hq in [player_hq(), enemy_hq()] {
         let d = Vec2::new(x - hq.x, z - hq.z).length();
         let wear = 1.0 - smoothstep(7.0, 17.0, d);
         gravel = gravel.max(wear * (0.5 + 0.5 * fine));
@@ -395,6 +415,30 @@ pub fn rock_mesh(seed: u32) -> Mesh {
 mod tests {
     use super::*;
 
+    /// Auf jeder Kartengröße: Felder gespiegelt, weit genug von den Basen, nicht übereinander,
+    /// nicht in Kratern, im Spielfeld. Größere Karten haben mehr Felder.
+    #[test]
+    fn fields_fit_every_map_size() {
+        let mut last = 0;
+        for s in [1.0, 1.5, 2.0] {
+            let f: Vec<_> = fields_at(s).collect();
+            assert!(f.len() > last, "Karte {s}: {} Felder", f.len());
+            last = f.len();
+            let (hq_p, hq_e) = (Vec3::new(-45.0, 0.0, 45.0) * s, Vec3::new(45.0, 0.0, -45.0) * s);
+            for (i, (p, kind, n)) in f.iter().enumerate() {
+                assert!(f.iter().any(|(q, k, m)| q.distance(-*p) < 0.01 && k == kind && m == n), "{p} ohne Spiegelbild");
+                assert!(p.distance(hq_p) > 15.0 && p.distance(hq_e) > 15.0, "{p} zu nah an einer Basis");
+                assert!(p.x.abs() < 70.0 * s - 10.0 && p.z.abs() < 70.0 * s - 10.0, "{p} am Rand");
+                assert!(f.iter().skip(i + 1).all(|(q, _, _)| p.distance(*q) > 15.0), "{p} zu nah an einem anderen Feld");
+                for (x, z, r) in CRATERS {
+                    for c in [Vec3::new(x, 0.0, z), Vec3::new(-x, 0.0, -z)] {
+                        assert!(p.distance(c * s) > r + 6.0, "{p} im Krater");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn tracks_connect_bases_and_are_symmetric() {
         // Wegmitte am HQ-Ausgang, abseits kein Weg
@@ -410,10 +454,10 @@ mod tests {
     fn craters_are_bowls_away_from_fields() {
         for (c, r) in craters() {
             assert!(height(c.x, c.y) < height(c.x + r, c.y) - 0.5, "Krater bei {c} ist keine Mulde");
-            for (f, _, _) in FIELDS {
+            for (f, _, _) in fields() {
                 assert!(c.distance(Vec2::new(f.x, f.z)) > r + 8.0, "Krater {c} zu nah an Feld {f}");
             }
-            for hq in [PLAYER_HQ_POS, ENEMY_HQ_POS] {
+            for hq in [player_hq(), enemy_hq()] {
                 assert!(c.distance(Vec2::new(hq.x, hq.z)) > r + 14.0);
             }
             assert!(track_weight(c.x, c.y) < 0.01, "Krater {c} liegt auf einem Weg");

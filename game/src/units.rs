@@ -355,8 +355,8 @@ pub fn separation(snap: Res<Snapshot>, grid: Option<Res<NavGrid>>, mut q: Query<
             None => push,
         };
         t.translation += step;
-        t.translation.x = t.translation.x.clamp(-MAP_HALF, MAP_HALF);
-        t.translation.z = t.translation.z.clamp(-MAP_HALF, MAP_HALF);
+        t.translation.x = t.translation.x.clamp(-map_half(), map_half());
+        t.translation.z = t.translation.z.clamp(-map_half(), map_half());
     }
 }
 

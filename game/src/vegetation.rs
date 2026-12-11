@@ -5,7 +5,7 @@
 //! (`uv.y` = Biegsamkeit). Gras wirft keine Schatten, Büsche und Bäume schon.
 
 use crate::components::*;
-use crate::terrain::{self, FIELDS, TERRAIN_HALF};
+use crate::terrain::{self, fields, terrain_half};
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
@@ -100,7 +100,7 @@ impl Batch {
 }
 
 fn chunk_of(x: f32, z: f32) -> usize {
-    let f = |v: f32| (((v + TERRAIN_HALF) / (2.0 * TERRAIN_HALF) * CHUNKS as f32) as usize).min(CHUNKS - 1);
+    let f = |v: f32| (((v + terrain_half()) / (2.0 * terrain_half()) * CHUNKS as f32) as usize).min(CHUNKS - 1);
     f(z) * CHUNKS + f(x)
 }
 
@@ -112,10 +112,10 @@ fn srgb(r: f32, g: f32, b: f32) -> Vec3 {
 /// Kein Bewuchs auf Basen, Rohstofffeldern und Fahrwegen dazwischen
 fn blocked(x: f32, z: f32) -> bool {
     let p = Vec3::new(x, 0.0, z);
-    if p.distance(PLAYER_HQ_POS) < 13.0 || p.distance(ENEMY_HQ_POS) < 13.0 {
+    if p.distance(player_hq()) < 13.0 || p.distance(enemy_hq()) < 13.0 {
         return true;
     }
-    FIELDS.iter().any(|(f, _, _)| p.distance(*f) < 5.5) || terrain::track_weight(x, z) > 0.3
+    fields().any(|(f, _, _)| p.distance(f) < 5.5) || terrain::track_weight(x, z) > 0.3
 }
 
 /// Ein Grasbüschel aus mehreren gebogenen Halmen
@@ -219,8 +219,9 @@ pub fn setup_vegetation(
     sphere.compute_smooth_normals();
 
     // Gras auf einem gestörten Raster
-    let spacing = 0.75;
-    let lim = MAP_HALF + 22.0;
+    // auf größeren Karten etwas lockerer, damit die Menge nur linear wächst (Speicher)
+    let spacing = 0.75 * map_scale().sqrt();
+    let lim = map_half() + 22.0;
     let steps = (2.0 * lim / spacing) as i32;
     let mut tufts = 0;
     for iz in 0..steps {
@@ -253,10 +254,12 @@ pub fn setup_vegetation(
     let mut trees = 0;
     let mut bushes = 0;
     let mut tries = 0;
-    while (trees < 140 || bushes < 160) && tries < 40_000 {
+    let k = map_scale();
+    let (max_trees, max_bushes) = ((140.0 * k) as usize, (160.0 * k) as usize);
+    while (trees < max_trees || bushes < max_bushes) && tries < 80_000 {
         tries += 1;
-        let x = rng.range(-TERRAIN_HALF + 10.0, TERRAIN_HALF - 10.0);
-        let z = rng.range(-TERRAIN_HALF + 10.0, TERRAIN_HALF - 10.0);
+        let x = rng.range(-terrain_half() + 10.0, terrain_half() - 10.0);
+        let z = rng.range(-terrain_half() + 10.0, terrain_half() - 10.0);
         if blocked(x, z) {
             continue;
         }
@@ -267,9 +270,9 @@ pub fn setup_vegetation(
         let slope = 1.0 - n.y;
         let root = Vec3::new(x, h - 0.1, z);
         // Kiefern: Hänge des Randgebirges (nicht zu steil, nicht zu hoch) und Haine im Gras
-        let foothill = edge > MAP_HALF - 6.0 && h < 22.0 && slope < 0.35;
-        let grove = w[3] > 0.45 && edge < MAP_HALF - 8.0;
-        if trees < 140 && (foothill && rng.next_f32() < 0.5 || grove && rng.next_f32() < 0.08) {
+        let foothill = edge > map_half() - 6.0 && h < 22.0 && slope < 0.35;
+        let grove = w[3] > 0.45 && edge < map_half() - 8.0;
+        if trees < max_trees && (foothill && rng.next_f32() < 0.5 || grove && rng.next_f32() < 0.08) {
             // kleine Gruppen
             for _ in 0..1 + (rng.next_f32() * 3.0) as usize {
                 let p = root + Vec3::new(rng.range(-3.0, 3.0), 0.0, rng.range(-3.0, 3.0));
@@ -283,7 +286,7 @@ pub fn setup_vegetation(
             }
             continue;
         }
-        if bushes < 160 && (w[3] > 0.25 || slope > 0.08 && slope < 0.3) && edge < MAP_HALF + 15.0 && rng.next_f32() < 0.3 {
+        if bushes < max_bushes && (w[3] > 0.25 || slope > 0.08 && slope < 0.3) && edge < map_half() + 15.0 && rng.next_f32() < 0.3 {
             let bs = rng.range(0.6, 1.3);
             bush(&mut plants[chunk_of(x, z)], &mut rng, root, bs, &sphere);
             bushes += 1;

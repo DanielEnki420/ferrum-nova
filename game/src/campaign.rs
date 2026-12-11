@@ -221,8 +221,8 @@ pub fn setup_mission(mut commands: Commands, cfg: Res<MatchConfig>, kit: Res<Mod
         buildings: [m.buildings.to_vec(), m.enemy_buildings.to_vec()],
     });
     for (team, extra, base, dir) in [
-        (PLAYER, m.player_extra, PLAYER_HQ_POS, Vec3::new(1.0, 0.0, -1.0)),
-        (ENEMY, m.enemy_extra, ENEMY_HQ_POS, Vec3::new(-1.0, 0.0, 1.0)),
+        (PLAYER, m.player_extra, player_hq(), Vec3::new(1.0, 0.0, -1.0)),
+        (ENEMY, m.enemy_extra, enemy_hq(), Vec3::new(-1.0, 0.0, 1.0)),
     ] {
         let mut i = 0;
         for (kind, n) in extra {
@@ -417,11 +417,11 @@ mod tests {
         for m in &MISSIONS {
             for (k, x, z, _) in m.enemy_structures {
                 let p = Vec3::new(*x, 0.0, *z);
-                for (f, _, _) in crate::terrain::FIELDS {
+                for (f, _, _) in crate::terrain::fields() {
                     assert!(p.distance(f) > k.radius() + 5.0, "{} zu nah an einem Feld: {p}", m.title);
                 }
-                assert!(p.distance(ENEMY_HQ_POS) > 8.0 && p.distance(PLAYER_HQ_POS) > 30.0, "{} schlecht platziert: {p}", m.title);
-                assert!(x.abs() < MAP_HALF - 8.0 && z.abs() < MAP_HALF - 8.0);
+                assert!(p.distance(enemy_hq()) > 8.0 && p.distance(player_hq()) > 30.0, "{} schlecht platziert: {p}", m.title);
+                assert!(x.abs() < map_half() - 8.0 && z.abs() < map_half() - 8.0);
             }
         }
     }

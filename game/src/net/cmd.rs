@@ -283,7 +283,7 @@ pub fn decode(data: &[u8]) -> Option<Vec<Cmd>> {
 /// vom anderen Rechner; ungültige Zahlen (NaN, unendlich, weit draußen) dürfen das Spiel nicht
 /// stören. Beide Rechner wenden dieselbe Regel an, die Simulation bleibt gleich.
 fn on_map(p: Vec3) -> Option<Vec3> {
-    p.is_finite().then(|| Vec3::new(p.x.clamp(-MAP_HALF, MAP_HALF), p.y.clamp(-50.0, 50.0), p.z.clamp(-MAP_HALF, MAP_HALF)))
+    p.is_finite().then(|| Vec3::new(p.x.clamp(-map_half(), map_half()), p.y.clamp(-50.0, 50.0), p.z.clamp(-map_half(), map_half())))
 }
 
 /// Drehung nur als gültige, normierte Quaternion
@@ -376,7 +376,7 @@ pub fn apply_cmds(
             }
             Cmd::Place { kind, pos, rot } => {
                 let rot = clean_rot(rot);
-                if pos.is_finite() && pos.x.abs() <= MAP_HALF && pos.z.abs() <= MAP_HALF {
+                if pos.is_finite() && pos.x.abs() <= map_half() && pos.z.abs() <= map_half() {
                     places.write(crate::construction::PlaceRequest { team, kind, pos, rot });
                 }
             }
@@ -392,7 +392,7 @@ pub fn apply_cmds(
                 }
             }
             Cmd::Relocate { building, pos, rot } => {
-                if let (Some(&e), true) = (map.get(&building), pos.is_finite() && pos.x.abs() <= MAP_HALF && pos.z.abs() <= MAP_HALF) {
+                if let (Some(&e), true) = (map.get(&building), pos.is_finite() && pos.x.abs() <= map_half() && pos.z.abs() <= map_half()) {
                     rebuilds.write(crate::construction::RebuildRequest { team, building: e, to: Some((pos, clean_rot(rot))) });
                 }
             }
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn foreign_points_are_kept_on_the_map() {
         assert_eq!(on_map(Vec3::new(1.0, 2.0, 3.0)), Some(Vec3::new(1.0, 2.0, 3.0)));
-        assert_eq!(on_map(Vec3::new(1e9, -1e9, -1e9)), Some(Vec3::new(MAP_HALF, -50.0, -MAP_HALF)));
+        assert_eq!(on_map(Vec3::new(1e9, -1e9, -1e9)), Some(Vec3::new(map_half(), -50.0, -map_half())));
         assert_eq!(on_map(Vec3::new(f32::NAN, 0.0, 0.0)), None);
         assert_eq!(on_map(Vec3::new(0.0, f32::INFINITY, 0.0)), None);
     }

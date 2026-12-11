@@ -40,25 +40,25 @@ pub fn minimap_rect(win: &Window, scale: f32) -> Rect {
 
 /// Weltposition -> Kartenpixel (x nach rechts, z nach unten)
 pub fn world_to_map(p: Vec3) -> Vec2 {
-    let k = RES as f32 / (2.0 * MAP_HALF);
-    Vec2::new((p.x + MAP_HALF) * k, (p.z + MAP_HALF) * k)
+    let k = RES as f32 / (2.0 * map_half());
+    Vec2::new((p.x + map_half()) * k, (p.z + map_half()) * k)
 }
 
 /// Relative Position auf der Karte (0..1) -> Weltposition am Boden
 pub fn map_to_world(uv: Vec2) -> Vec3 {
-    let x = (uv.x.clamp(0.0, 1.0) * 2.0 - 1.0) * MAP_HALF;
-    let z = (uv.y.clamp(0.0, 1.0) * 2.0 - 1.0) * MAP_HALF;
+    let x = (uv.x.clamp(0.0, 1.0) * 2.0 - 1.0) * map_half();
+    let z = (uv.y.clamp(0.0, 1.0) * 2.0 - 1.0) * map_half();
     terrain::on_ground(Vec3::new(x, 0.0, z))
 }
 
 /// Grundbild: Geländehöhe mit Schräglicht
 fn terrain_base() -> Vec<u8> {
     let mut data = vec![0u8; RES * RES * 4];
-    let cell = 2.0 * MAP_HALF / RES as f32;
+    let cell = 2.0 * map_half() / RES as f32;
     for y in 0..RES {
         for x in 0..RES {
-            let wx = -MAP_HALF + (x as f32 + 0.5) * cell;
-            let wz = -MAP_HALF + (y as f32 + 0.5) * cell;
+            let wx = -map_half() + (x as f32 + 0.5) * cell;
+            let wz = -map_half() + (y as f32 + 0.5) * cell;
             let h = terrain::height(wx, wz);
             let shade = (terrain::height(wx - cell, wz - cell) - h) * 0.35;
             let k = (0.55 + h * 0.03 + shade).clamp(0.25, 1.0);
@@ -160,7 +160,7 @@ pub fn update_minimap(
     if let Some(fog) = &fog {
         for y in 0..RES {
             for x in 0..RES {
-                let p = Vec3::new(((x as f32 + 0.5) / RES as f32 * 2.0 - 1.0) * MAP_HALF, 0.0, ((y as f32 + 0.5) / RES as f32 * 2.0 - 1.0) * MAP_HALF);
+                let p = Vec3::new(((x as f32 + 0.5) / RES as f32 * 2.0 - 1.0) * map_half(), 0.0, ((y as f32 + 0.5) / RES as f32 * 2.0 - 1.0) * map_half());
                 let k = 0.12 + 0.88 * fog.shade(p);
                 let i = (y * RES + x) * 4;
                 for c in &mut data[i..i + 3] {
@@ -179,7 +179,7 @@ pub fn update_minimap(
         };
         square(&mut data, world_to_map(t.translation), 2, col);
     }
-    let k = RES as f32 / (2.0 * MAP_HALF);
+    let k = RES as f32 / (2.0 * map_half());
     for (t, team, b, sel) in &buildings {
         let half = (b.radius * k * 0.8).round().max(1.0) as i32;
         square(&mut data, world_to_map(t.translation), half, [20, 20, 20]);
@@ -251,7 +251,7 @@ pub fn minimap_input(
     let uv = n + Vec2::splat(0.5);
     if *dragging {
         let p = map_to_world(uv);
-        let lim = MAP_HALF - 15.0;
+        let lim = map_half() - 15.0;
         rig.focus.x = p.x.clamp(-lim, lim);
         rig.focus.z = p.z.clamp(-lim, lim);
     }

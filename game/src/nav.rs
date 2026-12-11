@@ -19,7 +19,9 @@ use std::collections::{BinaryHeap, HashSet, VecDeque};
 
 /// Zellengröße und Zellen je Kante
 pub const CELL: f32 = 1.0;
-pub const N: usize = (2.0 * MAP_HALF / CELL) as usize;
+pub fn grid_n() -> usize {
+    (2.0 * map_half() / CELL) as usize
+}
 /// Hänge steiler als etwa 40° sind unbefahrbar
 const MAX_SLOPE_NORMAL_Y: f32 = 0.76;
 /// Aufschlag je Zelle, in der eine feindliche Mauer steht (Durchbruchssuche)
@@ -35,18 +37,18 @@ pub fn need(radius: f32) -> f32 {
 }
 
 fn cell_of(p: Vec3) -> (usize, usize) {
-    let f = |v: f32| (((v + MAP_HALF) / CELL).floor() as i32).clamp(0, N as i32 - 1) as usize;
+    let f = |v: f32| (((v + map_half()) / CELL).floor() as i32).clamp(0, grid_n() as i32 - 1) as usize;
     (f(p.x), f(p.z))
 }
 
 fn idx(p: Vec3) -> usize {
     let (x, z) = cell_of(p);
-    z * N + x
+    z * grid_n() + x
 }
 
 pub fn center(i: usize) -> Vec3 {
-    let (x, z) = (i % N, i / N);
-    Vec3::new(-MAP_HALF + (x as f32 + 0.5) * CELL, 0.0, -MAP_HALF + (z as f32 + 0.5) * CELL)
+    let (x, z) = (i % grid_n(), i / grid_n());
+    Vec3::new(-map_half() + (x as f32 + 0.5) * CELL, 0.0, -map_half() + (z as f32 + 0.5) * CELL)
 }
 
 /// Hindernis für das Raster
@@ -81,18 +83,18 @@ pub struct NavGrid {
 
 impl Default for NavGrid {
     fn default() -> Self {
-        let mut terrain = vec![false; N * N];
+        let mut terrain = vec![false; grid_n() * grid_n()];
         for (i, t) in terrain.iter_mut().enumerate() {
-            let (x, z) = (i % N, i / N);
+            let (x, z) = (i % grid_n(), i / grid_n());
             let c = center(i);
-            let edge = x == 0 || z == 0 || x == N - 1 || z == N - 1;
+            let edge = x == 0 || z == 0 || x == grid_n() - 1 || z == grid_n() - 1;
             *t = edge || terrain::normal(c.x, c.z).y < MAX_SLOPE_NORMAL_Y;
         }
         let mut g = Self {
             terrain,
             clear: [Vec::new(), Vec::new()],
             breach: [Vec::new(), Vec::new()],
-            wall_at: vec![None; N * N],
+            wall_at: vec![None; grid_n() * grid_n()],
             version: 0,
         };
         g.rebuild(&[]);
@@ -104,7 +106,7 @@ impl Default for NavGrid {
 fn distance_field(blocked: &[bool]) -> Vec<f32> {
     const D: f32 = std::f32::consts::SQRT_2;
     let mut d: Vec<f32> = blocked.iter().map(|b| if *b { 0.0 } else { 1e6 }).collect();
-    let n = N as i32;
+    let n = grid_n() as i32;
     let at = |x: i32, z: i32| (z * n + x) as usize;
     for z in 0..n {
         for x in 0..n {
@@ -141,10 +143,10 @@ fn stamp(blocked: &mut [bool], pos: Vec3, radius: f32) {
     for dz in -r_i..=r_i {
         for dx in -r_i..=r_i {
             let (x, z) = (cx as i32 + dx, cz as i32 + dz);
-            if x < 0 || z < 0 || x >= N as i32 || z >= N as i32 {
+            if x < 0 || z < 0 || x >= grid_n() as i32 || z >= grid_n() as i32 {
                 continue;
             }
-            let i = z as usize * N + x as usize;
+            let i = z as usize * grid_n() + x as usize;
             if flat(center(i)).distance(flat(pos)) <= radius {
                 blocked[i] = true;
             }
@@ -162,10 +164,10 @@ impl NavGrid {
             for dz in -r..=r {
                 for dx in -r..=r {
                     let (x, z) = (cx as i32 + dx, cz as i32 + dz);
-                    if x < 0 || z < 0 || x >= N as i32 || z >= N as i32 {
+                    if x < 0 || z < 0 || x >= grid_n() as i32 || z >= grid_n() as i32 {
                         continue;
                     }
-                    let i = z as usize * N + x as usize;
+                    let i = z as usize * grid_n() + x as usize;
                     if flat(center(i)).distance(flat(o.pos)) <= o.radius + WALL_REACH {
                         self.wall_at[i] = Some((o.entity, o.team));
                     }
@@ -218,10 +220,10 @@ impl NavGrid {
                         continue;
                     }
                     let (x, z) = (cx as i32 + dx, cz as i32 + dz);
-                    if x < 0 || z < 0 || x >= N as i32 || z >= N as i32 {
+                    if x < 0 || z < 0 || x >= grid_n() as i32 || z >= grid_n() as i32 {
                         continue;
                     }
-                    let i = z as usize * N + x as usize;
+                    let i = z as usize * grid_n() + x as usize;
                     let d2 = dx * dx + dz * dz;
                     if field[i] >= need && best.is_none_or(|(_, bd)| d2 < bd) {
                         best = Some((i, d2));
@@ -272,12 +274,12 @@ pub struct Search {
 
 impl Default for Search {
     fn default() -> Self {
-        Self { g: vec![0.0; N * N], parent: vec![0; N * N], seen: vec![0; N * N], closed: vec![0; N * N], generation: 0, heap: BinaryHeap::new() }
+        Self { g: vec![0.0; grid_n() * grid_n()], parent: vec![0; grid_n() * grid_n()], seen: vec![0; grid_n() * grid_n()], closed: vec![0; grid_n() * grid_n()], generation: 0, heap: BinaryHeap::new() }
     }
 }
 
 fn octile(a: usize, b: usize) -> f32 {
-    let (ax, az, bx, bz) = ((a % N) as f32, (a / N) as f32, (b % N) as f32, (b / N) as f32);
+    let (ax, az, bx, bz) = ((a % grid_n()) as f32, (a / grid_n()) as f32, (b % grid_n()) as f32, (b / grid_n()) as f32);
     let (dx, dz) = ((ax - bx).abs(), (az - bz).abs());
     (dx.max(dz) + (std::f32::consts::SQRT_2 - 1.0) * dx.min(dz)) * CELL
 }
@@ -304,7 +306,7 @@ impl NavGrid {
         s.heap.push(Node(octile(start, goal), start as u32));
         let mut best = (start, octile(start, goal));
         let mut reached = false;
-        let n = N as i32;
+        let n = grid_n() as i32;
         while let Some(Node(_, cur)) = s.heap.pop() {
             let cur = cur as usize;
             if s.closed[cur] == stamp_id {
@@ -324,7 +326,7 @@ impl NavGrid {
             if *budget <= 0 {
                 break;
             }
-            let (x, z) = ((cur % N) as i32, (cur / N) as i32);
+            let (x, z) = ((cur % grid_n()) as i32, (cur / grid_n()) as i32);
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let (nx, nz) = (x + dx, z + dz);
                 if nx < 0 || nz < 0 || nx >= n || nz >= n {

@@ -251,7 +251,7 @@ pub struct SimSight {
 
 impl Default for SimSight {
     fn default() -> Self {
-        let n = crate::fog::N * crate::fog::N;
+        let n = crate::fog::grid_n() * crate::fog::grid_n();
         Self { visible: [vec![false; n], vec![false; n]], ready: false }
     }
 }

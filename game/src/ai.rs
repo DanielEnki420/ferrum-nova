@@ -13,7 +13,7 @@
 
 use crate::components::*;
 use crate::construction::{find_spot, PlaceRequest, Site, BUILD_RANGE};
-use crate::terrain::FIELDS;
+use crate::terrain::fields;
 use crate::units::{BuildRequest, Snapshot};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -160,12 +160,12 @@ impl Default for AiState {
 }
 
 fn to_player() -> Vec3 {
-    (PLAYER_HQ_POS - ENEMY_HQ_POS).normalize()
+    (player_hq() - enemy_hq()).normalize()
 }
 
 /// Sammelpunkt der Reserve vor der Basis
 pub fn rally() -> Vec3 {
-    ENEMY_HQ_POS + to_player() * 16.0
+    enemy_hq() + to_player() * 16.0
 }
 
 /// Kampfwert einer Einheit: ihre Kosten
@@ -181,16 +181,16 @@ fn jitter(e: Entity) -> Vec3 {
 }
 
 fn clamp_map(p: Vec3) -> Vec3 {
-    let lim = MAP_HALF - 3.0;
+    let lim = map_half() - 3.0;
     Vec3::new(p.x.clamp(-lim, lim), p.y, p.z.clamp(-lim, lim))
 }
 
 /// Route des Spähers: Felder, die Kartenmitte und die Umgebung der Spielerbasis
 fn scout_route() -> Vec<Vec3> {
-    let mut r: Vec<Vec3> = FIELDS.iter().map(|f| f.0).collect();
-    r.sort_by(|a, b| a.distance(ENEMY_HQ_POS).total_cmp(&b.distance(ENEMY_HQ_POS)));
-    r.push(PLAYER_HQ_POS + Vec3::new(14.0, 0.0, -4.0));
-    r.push(PLAYER_HQ_POS + Vec3::new(4.0, 0.0, -14.0));
+    let mut r: Vec<Vec3> = fields().map(|f| f.0).collect();
+    r.sort_by(|a, b| a.distance(enemy_hq()).total_cmp(&b.distance(enemy_hq())));
+    r.push(player_hq() + Vec3::new(14.0, 0.0, -4.0));
+    r.push(player_hq() + Vec3::new(4.0, 0.0, -14.0));
     r
 }
 
@@ -356,7 +356,7 @@ pub fn enemy_ai(
     ai.threat = (tv > 0.0).then(|| (tc / tv, tv));
     if let Some((p, _)) = ai.threat {
         ai.last_threat = now;
-        ai.threat_dir = Some(flat(p - ENEMY_HQ_POS).normalize_or(to_player()));
+        ai.threat_dir = Some(flat(p - enemy_hq()).normalize_or(to_player()));
     }
 
     // ------------------------------------------------------------ Bestand
@@ -411,7 +411,7 @@ pub fn enemy_ai(
     let expansion = node_list
         .iter()
         .filter(|n| n.3 > 300)
-        .filter(|n| n.1.distance(ENEMY_HQ_POS) < n.1.distance(PLAYER_HQ_POS))
+        .filter(|n| n.1.distance(enemy_hq()) < n.1.distance(player_hq()))
         .filter(|n| depots.iter().all(|d| flat(*d).distance(flat(n.1)) > 22.0))
         .filter(|n| !threatened_node(n.1))
         .max_by_key(|n| n.3)
@@ -419,32 +419,32 @@ pub fn enemy_ai(
     let expansion_refinery = my_buildings
         .iter()
         .filter(|o| o.building.is_some_and(|b| b.1 == Some(BuildingKind::Raffinerie)))
-        .find(|o| o.pos.distance(ENEMY_HQ_POS) > 30.0)
+        .find(|o| o.pos.distance(enemy_hq()) > 30.0)
         .map(|o| o.pos);
     let turret_near = |p: Vec3| my_buildings.iter().any(|o| o.building.is_some_and(|b| b.1 == Some(BuildingKind::Geschuetzturm)) && o.pos.distance(p) < 14.0);
 
     let front = ai.threat_dir.filter(|_| recent_threat).or(mem.and_then(|m| m.expected_front())).unwrap_or(to_player());
     let goal: Option<(BuildingKind, Vec3)> = if refineries == 0 && now > 35.0 {
         // zwischen HQ und dem nächsten Feld
-        let field = node_pos.iter().min_by(|a, b| a.distance(ENEMY_HQ_POS).total_cmp(&b.distance(ENEMY_HQ_POS))).copied().unwrap_or(ENEMY_HQ_POS);
-        Some((BuildingKind::Raffinerie, ENEMY_HQ_POS.lerp(field, 0.55)))
+        let field = node_pos.iter().min_by(|a, b| a.distance(enemy_hq()).total_cmp(&b.distance(enemy_hq()))).copied().unwrap_or(enemy_hq());
+        Some((BuildingKind::Raffinerie, enemy_hq().lerp(field, 0.55)))
     } else if count(BuildingKind::Geschuetzturm) < turrets_wanted {
         // zur Front oder zur zuletzt bedrohten Seite
         let side = Vec3::new(-front.z, 0.0, front.x);
         let n = count(BuildingKind::Geschuetzturm) as f32;
         let sign = if (n as usize).is_multiple_of(2) { 1.0 } else { -1.0 };
-        Some((BuildingKind::Geschuetzturm, ENEMY_HQ_POS + front * 13.0 + side * sign * (4.0 + n * 3.0)))
+        Some((BuildingKind::Geschuetzturm, enemy_hq() + front * 13.0 + side * sign * (4.0 + n * 3.0)))
     } else if count(BuildingKind::Fabrik) == 0 && (now > 200.0 || (now > 120.0 && wants_heavy)) {
-        Some((BuildingKind::Fabrik, ENEMY_HQ_POS - to_player() * 2.0 + Vec3::new(to_player().z, 0.0, -to_player().x) * 11.0))
+        Some((BuildingKind::Fabrik, enemy_hq() - to_player() * 2.0 + Vec3::new(to_player().z, 0.0, -to_player().x) * 11.0))
     } else if count(BuildingKind::Raketenturm) < rockets_wanted {
         // hinter den Geschütztürmen, abwechselnd links und rechts
         let side = Vec3::new(-front.z, 0.0, front.x);
         let n = count(BuildingKind::Raketenturm) as f32;
         let sign = if (n as usize).is_multiple_of(2) { -1.0 } else { 1.0 };
-        Some((BuildingKind::Raketenturm, ENEMY_HQ_POS + front * 7.0 + side * sign * (7.0 + n * 2.0)))
+        Some((BuildingKind::Raketenturm, enemy_hq() + front * 7.0 + side * sign * (7.0 + n * 2.0)))
     } else if refineries < 2 && now > 240.0 && !recent_threat {
         expansion.map(|field| {
-            let target = field + flat(ENEMY_HQ_POS - field).normalize_or_zero() * 8.0;
+            let target = field + flat(enemy_hq() - field).normalize_or_zero() * 8.0;
             if find_spot(BuildingKind::Raffinerie, target, ENEMY, &site_list, &node_pos).is_some() {
                 (BuildingKind::Raffinerie, target)
             } else {
@@ -453,7 +453,7 @@ pub fn enemy_ai(
                     .iter()
                     .filter(|s| s.team == ENEMY)
                     .min_by(|a, b| a.pos.distance(field).total_cmp(&b.pos.distance(field)))
-                    .map_or((ENEMY_HQ_POS, 4.8), |s| (s.pos, s.radius));
+                    .map_or((enemy_hq(), 4.8), |s| (s.pos, s.radius));
                 let dir = flat(field - from.0).normalize_or_zero();
                 (BuildingKind::Geschuetzturm, from.0 + dir * (BUILD_RANGE + from.1 - 3.0))
             }
@@ -462,7 +462,7 @@ pub fn enemy_ai(
         // Außenposten absichern
         expansion_refinery
             .filter(|r| !turret_near(*r))
-            .map(|r| (BuildingKind::Geschuetzturm, r + flat(PLAYER_HQ_POS - r).normalize_or_zero() * 7.0))
+            .map(|r| (BuildingKind::Geschuetzturm, r + flat(player_hq() - r).normalize_or_zero() * 7.0))
     };
     let mut saving = false;
     if let Some((kind, target)) = goal
@@ -511,7 +511,7 @@ pub fn enemy_ai(
             continue;
         }
         let me = t.translation;
-        let home = depots.iter().min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).copied().unwrap_or(ENEMY_HQ_POS);
+        let home = depots.iter().min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).copied().unwrap_or(enemy_hq());
         // Flucht vor bewaffneten Gegnern
         if hostiles.iter().any(|(p, _)| flat(*p).distance(flat(me)) < FLEE) {
             h.node = None;
@@ -717,10 +717,10 @@ pub fn pick_target(intel: &HashMap<Entity, Sighting>, artillery: bool) -> Vec3 {
                 Seen::Structure(_) | Seen::Hq => 0.0,
                 Seen::Unit(_) => return None,
             };
-            Some((s.pos, s.pos.distance(ENEMY_HQ_POS) + bonus))
+            Some((s.pos, s.pos.distance(enemy_hq()) + bonus))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map_or(PLAYER_HQ_POS, |t| t.0)
+        .map_or(player_hq(), |t| t.0)
 }
 
 /// Taktik im Gefecht: Rückzug, Ausweichen, Zielwahl
@@ -747,7 +747,7 @@ pub fn ai_tactics(
         let frac = h.hp / h.max;
         // schwer beschädigt: zur Reparatur ans HQ
         if !retreating && frac < 0.3 {
-            let home = ENEMY_HQ_POS + to_player() * 7.0 + jitter(e);
+            let home = enemy_hq() + to_player() * 7.0 + jitter(e);
             commands.entity(e).remove::<(AttackTarget, AttackMove)>().insert((AiRetreat, MoveTo(home), AiRole::Reserve));
             if let Some(wv) = &mut ai.wave {
                 wv.members.retain(|m| *m != e);

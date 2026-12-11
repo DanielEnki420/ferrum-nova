@@ -29,7 +29,7 @@ pub struct CamRig {
 
 /// Blick auf die eigene Basis (im Duell für den Gast die gegenüberliegende)
 pub fn base_focus() -> Vec3 {
-    if crate::net::me() == PLAYER { PLAYER_HQ_POS + Vec3::new(10.0, 0.0, -10.0) } else { ENEMY_HQ_POS + Vec3::new(-10.0, 0.0, 10.0) }
+    if crate::net::me() == PLAYER { player_hq() + Vec3::new(10.0, 0.0, -10.0) } else { enemy_hq() + Vec3::new(-10.0, 0.0, 10.0) }
 }
 
 impl Default for CamRig {
@@ -168,7 +168,9 @@ pub fn cam_offset(rig: &CamRig) -> Vec3 {
     Vec3::new(horiz * rig.yaw.sin(), rig.dist * p.sin(), horiz * rig.yaw.cos())
 }
 
-const CAM_LIM: f32 = MAP_HALF - 15.0;
+fn cam_lim() -> f32 {
+    map_half() - 15.0
+}
 
 pub fn camera_control(
     time: Res<Time>,
@@ -280,8 +282,8 @@ pub fn camera_control(
         let speed = 0.9 * rig.dist;
         rig.focus += (right * d.x + fwd * d.y) * speed * dt;
     }
-    rig.focus.x = rig.focus.x.clamp(-CAM_LIM, CAM_LIM);
-    rig.focus.z = rig.focus.z.clamp(-CAM_LIM, CAM_LIM);
+    rig.focus.x = rig.focus.x.clamp(-cam_lim(), cam_lim());
+    rig.focus.z = rig.focus.z.clamp(-cam_lim(), cam_lim());
     // Blickpunkt sanft der Geländehöhe nachführen
     let ground = terrain::height(rig.focus.x, rig.focus.z);
     rig.focus.y += (ground - rig.focus.y) * (6.0 * dt).min(1.0);
