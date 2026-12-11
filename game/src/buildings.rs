@@ -921,3 +921,148 @@ pub fn build_rocket_tower(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes
         vents: Vec::new(),
     }
 }
+
+// ---------------------------------------------------------------- Kolonie (colony.rs)
+
+/// Wohnmodul: zweistöckiger Container-Block mit Fensterreihen, Außentreppe und Antenne
+pub fn build_habitat(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let mut lamps = Geo::default();
+    let top = 0.3;
+    foundation(&mut g, 5.0, 0.6, top);
+    // zwei gestapelte Module, das obere leicht versetzt
+    for (k, (y0, off)) in [(top, Vec2::new(-0.2, 0.0)), (top + 1.55, Vec2::new(0.25, -0.15))].into_iter().enumerate() {
+        let plan: Vec<Vec2> = chamfered(3.8, 2.6, 0.25).into_iter().map(|v| v + off).collect();
+        g.extrude_y(&plan, y0, y0 + 1.45, 1.0, 0.0, if k == 0 { p.paint } else { p.paint_dark });
+        // Sicken auf den Längsseiten
+        for i in 0..6 {
+            let x = off.x - 1.6 + i as f32 * 0.64;
+            for z in [-1.31f32, 1.31] {
+                g.cuboid(Vec3::new(x, y0 + 0.72, off.y + z), Vec3::new(0.06, 1.3, 0.03), Quat::IDENTITY, p.metal);
+            }
+        }
+        // Fensterreihe nach vorne (+Z)
+        for i in 0..3 {
+            window(&mut lamps, Vec3::new(off.x - 1.1 + i as f32 * 1.1, y0 + 0.85, off.y + 1.33), Vec3::new(0.55, 0.35, 0.05));
+        }
+        g.cuboid(Vec3::new(off.x, y0 + 1.47, off.y), Vec3::new(3.9, 0.06, 2.7), Quat::IDENTITY, p.steel_dark);
+    }
+    // Kennstreifen, Tür, Außentreppe
+    g.cuboid(Vec3::new(-0.2, top + 0.3, 1.32), Vec3::new(3.7, 0.12, 0.03), Quat::IDENTITY, p.marking);
+    g.cuboid(Vec3::new(1.2, top + 0.6, 1.33), Vec3::new(0.6, 1.1, 0.04), Quat::IDENTITY, p.steel_dark);
+    for i in 0..6 {
+        let y = top + 0.13 + i as f32 * 0.26;
+        g.cuboid(Vec3::new(-2.25 + i as f32 * 0.0, y, -0.9 + i as f32 * 0.3), Vec3::new(0.6, 0.06, 0.28), Quat::IDENTITY, p.metal);
+    }
+    beam(&mut g, Vec3::new(-2.55, top, -0.9), Vec3::new(-2.55, top + 1.6, 0.75), 0.05, p.steel_dark);
+    // Antenne mit Warnlicht, Wassertank
+    g.cyl(Vec3::new(1.3, top + 3.6, -0.8), 0.04, 1.3, Vec3::Y, 6, p.steel_dark);
+    glow.cuboid(Vec3::new(1.3, top + 4.28, -0.8), Vec3::new(0.1, 0.06, 0.1), Quat::IDENTITY, Vec3::ONE);
+    g.cyl(Vec3::new(-0.6, top + 3.3, -0.5), 0.45, 0.6, Vec3::Y, 14, p.metal);
+    glow.cuboid(Vec3::new(1.2, top + 1.25, 1.36), Vec3::new(0.4, 0.04, 0.02), Quat::IDENTITY, Vec3::ONE);
+    g.weather(p.dust, 0.9, 0.4);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Wohnmodul")),
+        glow: meshes.add(glow.build().expect("Wohnmodul-Licht")),
+        glass: None,
+        lamps: Some(meshes.add(lamps.build().expect("Wohnmodul-Fenster"))),
+        head: None,
+        spin: None,
+        door: None,
+        height: 4.0,
+        vents: Vec::new(),
+    }
+}
+
+/// Kraftwerk: Reaktorkuppel, Kühlturm mit Dampf, Trafo und Leitungsmast
+pub fn build_power_plant(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let concrete = lin(Color::srgb(0.55, 0.54, 0.51));
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let top = 0.35;
+    foundation(&mut g, 6.4, 0.8, top);
+    // Reaktorblock mit Kuppel
+    let c = Vec3::new(-1.2, top, -0.6);
+    g.cyl(c + Vec3::Y * 0.9, 1.6, 1.8, Vec3::Y, 24, p.paint);
+    g.cyl(c + Vec3::Y * 1.5, 1.63, 0.14, Vec3::Y, 24, p.marking);
+    g.mesh(
+        Sphere::new(1.6).mesh().uv(24, 12).scaled_by(Vec3::new(1.0, 0.65, 1.0)),
+        Transform::from_translation(c + Vec3::Y * 1.8),
+        p.paint_dark,
+    );
+    glow.cyl(c + Vec3::Y * 0.6, 1.62, 0.08, Vec3::Y, 24, Vec3::ONE);
+    // Kühlturm (hyperbolisch angenähert)
+    let t = Vec3::new(1.6, top, 0.9);
+    g.frustum(t + Vec3::Y * 1.1, 1.3, 0.95, 2.2, Vec3::Y, 24, concrete);
+    g.frustum(t + Vec3::Y * 2.9, 0.95, 1.05, 1.4, Vec3::Y, 24, concrete);
+    g.cyl(t + Vec3::Y * 3.0, 1.0, 0.12, Vec3::Y, 24, p.marking);
+    // Trafo mit Isolatoren, Rohr zum Turm
+    g.cuboid(Vec3::new(1.8, top + 0.45, -1.9), Vec3::new(1.4, 0.9, 1.0), Quat::IDENTITY, p.metal);
+    for x in [1.4f32, 1.8, 2.2] {
+        g.cyl(Vec3::new(x, top + 1.15, -1.9), 0.08, 0.5, Vec3::Y, 8, lin(Color::srgb(0.75, 0.72, 0.62)));
+    }
+    hazard(&mut g, Vec3::new(1.1, top + 0.02, -1.25), 1.4, 6);
+    g.cyl(Vec3::new(0.2, top + 0.6, 0.2), 0.14, 1.4, Vec3::X, 8, p.steel_dark);
+    // Leitungsmast
+    let m = Vec3::new(-2.6, top, 2.2);
+    g.cyl(m + Vec3::Y * 1.6, 0.07, 3.2, Vec3::Y, 6, p.steel_dark);
+    beam(&mut g, m + Vec3::new(-0.6, 3.0, 0.0), m + Vec3::new(0.6, 3.0, 0.0), 0.06, p.steel_dark);
+    glow.cuboid(m + Vec3::Y * 3.25, Vec3::new(0.1, 0.06, 0.1), Quat::IDENTITY, Vec3::ONE);
+    g.weather(p.dust, 1.0, 0.45);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Kraftwerk")),
+        glow: meshes.add(glow.build().expect("Kraftwerk-Licht")),
+        glass: None,
+        lamps: None,
+        head: None,
+        spin: None,
+        door: None,
+        height: 4.2,
+        vents: vec![(t + Vec3::Y * 3.65, true)],
+    }
+}
+
+/// Solarfeld: sechs schräg gestellte Paneele auf Stahlgestellen, kleiner Wechselrichter
+pub fn build_solar(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let cell = lin(Color::srgb(0.06, 0.09, 0.16));
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let top = 0.15;
+    // flaches Kiesbett statt Fundament
+    g.extrude_y(&chamfered(5.4, 5.0, 0.4), -1.0, top, 1.0, 0.0, lin(Color::srgb(0.42, 0.40, 0.37)));
+    let tilt = Quat::from_rotation_x(-0.5);
+    for row in 0..2 {
+        for col in 0..3 {
+            let c = Vec3::new(-1.7 + col as f32 * 1.7, top + 0.75, -1.1 + row as f32 * 2.2);
+            for dx in [-0.6f32, 0.6] {
+                g.cyl(c + Vec3::new(dx, -0.4, 0.0), 0.04, 0.8, Vec3::Y, 6, p.steel_dark);
+            }
+            g.cuboid(c, Vec3::new(1.55, 0.06, 1.2), tilt, p.metal);
+            g.cuboid(c + tilt * Vec3::Y * 0.04, Vec3::new(1.45, 0.02, 1.1), tilt, cell);
+            // Zellraster
+            for k in 1..4 {
+                let x = -0.725 + k as f32 * 0.3625;
+                g.cuboid(c + tilt * Vec3::new(x, 0.055, 0.0), Vec3::new(0.015, 0.01, 1.08), tilt, p.metal);
+            }
+        }
+    }
+    g.cuboid(Vec3::new(2.3, top + 0.4, 1.9), Vec3::new(0.6, 0.8, 0.5), Quat::IDENTITY, p.paint);
+    g.cuboid(Vec3::new(2.3, top + 0.55, 2.16), Vec3::new(0.4, 0.1, 0.02), Quat::IDENTITY, p.marking);
+    glow.cuboid(Vec3::new(2.3, top + 0.7, 2.16), Vec3::new(0.08, 0.05, 0.02), Quat::IDENTITY, Vec3::ONE);
+    g.weather(p.dust, 0.5, 0.3);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Solarfeld")),
+        glow: meshes.add(glow.build().expect("Solarfeld-Licht")),
+        glass: None,
+        lamps: None,
+        head: None,
+        spin: None,
+        door: None,
+        height: 1.6,
+        vents: Vec::new(),
+    }
+}

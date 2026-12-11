@@ -282,6 +282,12 @@ pub enum BuildingKind {
     Tor,
     /// Raketenturm: große Reichweite, Flächenschaden
     Raketenturm,
+    /// Kolonie: Wohnraum für zehn Kolonisten
+    Wohnmodul,
+    /// Kolonie: Energie, braucht Arbeiter
+    Kraftwerk,
+    /// Kolonie: Energie ohne Arbeiter, nichts in der Finsternis
+    Solarfeld,
 }
 
 impl BuildingKind {
@@ -296,12 +302,17 @@ impl BuildingKind {
             BuildingKind::Mauer => "Mauer",
             BuildingKind::Raketenturm => "Raketenturm",
             BuildingKind::Tor => "Tor",
+            BuildingKind::Wohnmodul => "Wohnmodul",
+            BuildingKind::Kraftwerk => "Kraftwerk",
+            BuildingKind::Solarfeld => "Solarfeld",
         }
     }
     pub fn short_name(self) -> &'static str {
         match self {
             BuildingKind::Geschuetzturm => "Geschütz",
             BuildingKind::Raketenturm => "Raketen",
+            BuildingKind::Wohnmodul => "Wohnen",
+            BuildingKind::Solarfeld => "Solar",
             k => k.name(),
         }
     }
@@ -314,6 +325,9 @@ impl BuildingKind {
             BuildingKind::Mauer => [10, 0],
             BuildingKind::Raketenturm => [160, 60],
             BuildingKind::Tor => [40, 0],
+            BuildingKind::Wohnmodul => [80, 0],
+            BuildingKind::Kraftwerk => [150, 30],
+            BuildingKind::Solarfeld => [60, 0],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -324,6 +338,9 @@ impl BuildingKind {
             BuildingKind::Mauer => 3.0,
             BuildingKind::Raketenturm => 14.0,
             BuildingKind::Tor => 6.0,
+            BuildingKind::Wohnmodul => 10.0,
+            BuildingKind::Kraftwerk => 18.0,
+            BuildingKind::Solarfeld => 8.0,
         }
     }
     pub fn hp(self) -> f32 {
@@ -334,6 +351,9 @@ impl BuildingKind {
             BuildingKind::Mauer => 450.0,
             BuildingKind::Raketenturm => 600.0,
             BuildingKind::Tor => 650.0,
+            BuildingKind::Wohnmodul => 500.0,
+            BuildingKind::Kraftwerk => 800.0,
+            BuildingKind::Solarfeld => 300.0,
         }
     }
     /// Kollisionsradius
@@ -345,6 +365,9 @@ impl BuildingKind {
             BuildingKind::Mauer => 1.2,
             BuildingKind::Raketenturm => 1.9,
             BuildingKind::Tor => 2.6,
+            BuildingKind::Wohnmodul => 2.6,
+            BuildingKind::Kraftwerk => 3.4,
+            BuildingKind::Solarfeld => 2.8,
         }
     }
     /// Mauer oder Tor

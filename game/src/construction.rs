@@ -177,7 +177,7 @@ fn structure(c: &mut Commands, kit: &ModelKit, team: Team, kind: BuildingKind, p
         BuildingKind::Raffinerie => {
             c.entity(root).insert(Depot);
         }
-        BuildingKind::Fabrik => {}
+        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld => {}
         BuildingKind::Raketenturm => {
             c.entity(root).insert(Weapon { range: 24.0, damage: 30.0, cooldown: 2.2, timer: 0.0, projectile_speed: 22.0, rocket: true, splash: 2.5, arc: 0.0 });
         }
@@ -319,6 +319,9 @@ pub fn placement_input(
         (KeyCode::KeyK, BuildingKind::Mauer),
         (KeyCode::KeyI, BuildingKind::Tor),
         (KeyCode::KeyU, BuildingKind::Raketenturm),
+        (KeyCode::Period, BuildingKind::Wohnmodul),
+        (KeyCode::Digit0, BuildingKind::Kraftwerk),
+        (KeyCode::Comma, BuildingKind::Solarfeld),
     ] {
         if keys.just_pressed(key) {
             placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };
@@ -612,13 +615,14 @@ pub fn construct(
     mut commands: Commands,
     time: Res<Time>,
     mut rng: ResMut<Rng>,
-    mut q: Query<(Entity, &mut Construction, &mut Health, &Structure, &RisePivot, &Transform)>,
+    mut q: Query<(Entity, &mut Construction, &mut Health, &Structure, &RisePivot, &Transform, &Team)>,
     mut pivots: Query<&mut Transform, Without<Construction>>,
     mut fx: MessageWriter<FxEvent>,
+    colony: Option<Res<crate::colony::Colony>>,
 ) {
     let dt = time.delta_secs();
-    for (e, mut c, mut hp, s, rise, t) in &mut q {
-        let step = dt / s.0.build_time();
+    for (e, mut c, mut hp, s, rise, t, team) in &mut q {
+        let step = dt * crate::colony::rate(colony.as_deref(), *team) / s.0.build_time();
         c.progress = (c.progress + step).min(1.0);
         hp.hp = (hp.hp + hp.max * 0.9 * step).min(hp.max);
         let k = c.progress;

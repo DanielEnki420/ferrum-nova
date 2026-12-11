@@ -153,6 +153,9 @@ pub fn setup_hud(mut commands: Commands) {
             build_button(BuildItem::Structure(BuildingKind::Raketenturm), "U"),
             build_button(BuildItem::Structure(BuildingKind::Mauer), "K"),
             build_button(BuildItem::Structure(BuildingKind::Tor), "I"),
+            build_button(BuildItem::Structure(BuildingKind::Wohnmodul), "."),
+            build_button(BuildItem::Structure(BuildingKind::Kraftwerk), "0"),
+            build_button(BuildItem::Structure(BuildingKind::Solarfeld), ","),
         ],
     ));
 
@@ -376,9 +379,13 @@ fn label_col(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
 pub fn scale_ui(
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut ui_scale: ResMut<UiScale>,
+    buttons: Query<&Node, With<BuildButton>>,
 ) {
     let Ok(win) = window.single() else { return };
-    let s = (win.width() / 1250.0).clamp(0.55, 1.0);
+    // die Bauleiste muss ganz hineinpassen (je Knopf 101 px, im Kolonie-Modus sind es mehr)
+    let shown = buttons.iter().filter(|n| n.display != Display::None).count() as f32;
+    let need = (shown * 101.0 + 40.0).max(1250.0);
+    let s = (win.width() / need).clamp(0.45, 1.0);
     if (ui_scale.0 - s).abs() > 0.01 {
         ui_scale.0 = s;
     }

@@ -138,13 +138,15 @@ pub fn combat(
     kit: Res<ModelKit>,
     mut fx: MessageWriter<FxEvent>,
     mut q: Query<(Entity, &mut Weapon, &AttackTarget, &Team, &Transform, Option<&Unit>, Option<&mut Motion>, Option<&Structure>), Without<Construction>>,
-    (cfg, rules): (Option<Res<crate::frame::MatchConfig>>, Option<Res<crate::sim::SimRules>>),
+    (cfg, rules, colony): (Option<Res<crate::frame::MatchConfig>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::colony::Colony>>),
 ) {
     let dt = time.delta_secs();
     // Schwierigkeit: Waffen der Gegner-KI treffen schwächer oder voll (nicht im Duell)
     let ai_damage = if rules.is_some_and(|r| r.duel) { 1.0 } else { cfg.map_or(1.0, |c| c.difficulty.ai_damage()) };
     for (e, mut w, target, team, t, unit, motion, structure) in &mut q {
-        w.timer = (w.timer - dt).max(0.0);
+        // Türme der Kolonie laden ohne Arbeiter oder Energie langsamer nach
+        let k = if structure.is_some() { crate::colony::rate(colony.as_deref(), *team) } else { 1.0 };
+        w.timer = (w.timer - dt * k).max(0.0);
         let Some(tgt) = snap.get(&target.0) else {
             commands.entity(e).remove::<AttackTarget>();
             continue;
@@ -689,6 +691,7 @@ pub fn production(
     kit: Res<ModelKit>,
     mut hqs: Query<(&Team, &mut Hq, &Transform, Option<&Rally>)>,
     factories: Query<(&Team, &Structure), Without<Construction>>,
+    colony: Option<Res<crate::colony::Colony>>,
 ) {
     for (team, mut hq, t, rally) in &mut hqs {
         let n = factories.iter().filter(|(ft, s)| *ft == team && s.0 == BuildingKind::Fabrik).count();
@@ -696,7 +699,7 @@ pub fn production(
             hq.progress = 0.0;
             continue;
         };
-        hq.progress += time.delta_secs() * production_rate(n);
+        hq.progress += time.delta_secs() * production_rate(n) * crate::colony::rate(colony.as_deref(), *team);
         if hq.progress >= kind.build_time() {
             hq.progress = 0.0;
             hq.queue.remove(0);
