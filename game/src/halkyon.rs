@@ -13,14 +13,16 @@ use crate::input::{MainCamera, HAZE};
 use bevy::light::EnvironmentMapLight;
 use bevy::prelude::*;
 
-/// Erste Finsternis nach dieser Spielzeit (s)
-const FIRST: f32 = 200.0;
+/// Erste Finsternis nach dieser Spielzeit (s); im Kolonie-Modus beginnt die Uhr früher (colony.rs)
+pub const FIRST: f32 = 200.0;
 /// Abstand zwischen zwei Finsternissen (s)
 const PERIOD: f32 = 300.0;
 /// Dämmerung, volle Nacht, Morgen (s)
 const DUSK: f32 = 20.0;
 const DARK: f32 = 60.0;
 const DAWN: f32 = 20.0;
+/// Dauer einer ganzen Finsternis (s)
+pub const LENGTH: f32 = DUSK + DARK + DAWN;
 
 /// Wie stark die Sicht des Spielers in voller Nacht schrumpft (Einheiten / Gebäude)
 pub const UNIT_SIGHT_LOSS: f32 = 0.4;
@@ -56,6 +58,16 @@ pub fn shade_at(t: f32) -> f32 {
     } else {
         1.0 - smooth((p - DUSK - DARK) / DAWN)
     }
+}
+
+/// Wie viele Finsternisse bis zur Zeit `t` begonnen haben
+pub fn begun(t: f32) -> u32 {
+    if t < FIRST { 0 } else { ((t - FIRST) / PERIOD) as u32 + 1 }
+}
+
+/// Wie viele Finsternisse bis zur Zeit `t` schon vorbei sind
+pub fn finished(t: f32) -> u32 {
+    if t < FIRST + LENGTH { 0 } else { ((t - FIRST - LENGTH) / PERIOD) as u32 + 1 }
 }
 
 /// Sekunden bis zur nächsten Dämmerung (0, solange eine Finsternis läuft)
@@ -116,6 +128,7 @@ pub fn tick_clock(
     mut ai: ResMut<AiState>,
     mut sfx: MessageWriter<PlaySfx>,
     rules: Option<Res<crate::sim::SimRules>>,
+    colony: Option<Res<crate::colony::Colony>>,
 ) {
     let before = eclipse.clock;
     eclipse.clock += time.delta_secs();
@@ -123,7 +136,11 @@ pub fn tick_clock(
     eclipse.shade = shade_at(t);
     if until_next(before) > 0.0 && until_next(t) == 0.0 {
         sfx.write(PlaySfx::ui(Sfx::Alert));
-        if !rules.is_some_and(|r| r.duel) && ai.pace.eclipse_rush && ai.wave.is_none() && ai.next_attack - ai.elapsed < 120.0 {
+        if colony.is_some_and(|c| c.active) {
+            // Kolonie: jede Finsternis bringt eine Welle, jede größer als die vorige
+            ai.wave_size = crate::colony::wave_size(begun(t), &ai.pace);
+            ai.next_attack = ai.elapsed;
+        } else if !rules.is_some_and(|r| r.duel) && ai.pace.eclipse_rush && ai.wave.is_none() && ai.next_attack - ai.elapsed < 120.0 {
             ai.next_attack = ai.elapsed + DUSK * 0.6;
         }
     }
@@ -138,6 +155,7 @@ pub fn update_eclipse(
     mut cam: Query<(&mut EnvironmentMapLight, &mut DistanceFog), With<MainCamera>>,
     mut text: Query<(&mut Text, &mut TextColor), With<EclipseText>>,
     mut shown: Local<Option<f32>>,
+    colony: Option<Res<crate::colony::Colony>>,
 ) {
     let t = eclipse.clock;
     let s = eclipse.shade;
@@ -160,12 +178,22 @@ pub fn update_eclipse(
 
     let Ok((mut txt, mut color)) = text.single_mut() else { return };
     let wait = until_next(t);
+    let goal = colony.as_deref().filter(|c| c.active).map(|c| c.goal);
     let (msg, c) = if wait > 0.0 {
         let w = wait.ceil() as u32;
-        (format!("Halkyon-Finsternis in {}:{:02}", w / 60, w % 60), Color::srgb(0.75, 0.82, 0.9))
+        let msg = match goal {
+            Some(g) if begun(t) < g => format!("Welle {}/{g} in {}:{:02}  (Finsternis)", begun(t) + 1, w / 60, w % 60),
+            Some(g) => format!("Alle {g} Wellen überstanden"),
+            None => format!("Halkyon-Finsternis in {}:{:02}", w / 60, w % 60),
+        };
+        (msg, Color::srgb(0.75, 0.82, 0.9))
     } else {
-        let left = (DUSK + DARK + DAWN - phase(t)).max(0.0).ceil() as u32;
-        (format!("FINSTERNIS {}:{:02}  |  Sicht verringert", left / 60, left % 60), Color::srgb(1.0, 0.75, 0.35))
+        let left = (LENGTH - phase(t)).max(0.0).ceil() as u32;
+        let msg = match goal {
+            Some(g) => format!("WELLE {}/{g}  |  FINSTERNIS {}:{:02}", begun(t), left / 60, left % 60),
+            None => format!("FINSTERNIS {}:{:02}  |  Sicht verringert", left / 60, left % 60),
+        };
+        (msg, Color::srgb(1.0, 0.75, 0.35))
     };
     if **txt != msg {
         **txt = msg;

@@ -103,6 +103,8 @@ pub struct AiState {
     pub scout_leg: usize,
     /// Tempo je Schwierigkeit (frame.rs, `Difficulty::pace`)
     pub pace: AiPace,
+    /// Kolonie-Modus: Wellen nur bei der Finsternis (halkyon.rs), sonst kein eigener Angriff
+    pub colony: bool,
 }
 
 /// Wie schnell die Gegner-KI Druck aufbaut
@@ -129,6 +131,13 @@ impl Default for AiPace {
     }
 }
 
+impl AiState {
+    /// Nächster Angriff nach einer Pause (im Kolonie-Modus erst wieder bei der Finsternis)
+    fn after(&self, now: f32, pause: f32) -> f32 {
+        if self.colony { f32::INFINITY } else { now + pause * self.pace.pause }
+    }
+}
+
 impl Default for AiState {
     fn default() -> Self {
         Self {
@@ -145,6 +154,7 @@ impl Default for AiState {
             threat_dir: None,
             scout_leg: 0,
             pace: AiPace::default(),
+            colony: false,
         }
     }
 }
@@ -586,7 +596,7 @@ pub fn enemy_ai(
             for e in w.members {
                 commands.entity(e).insert(AiRole::Defend);
             }
-            ai.next_attack = now + 30.0 * ai.pace.pause;
+            ai.next_attack = ai.after(now, 30.0);
         }
         for o in &combat {
             let role = role_of(o.e);
@@ -613,7 +623,7 @@ pub fn enemy_ai(
     }
     if ai.wave.as_ref().is_some_and(|w| w.members.is_empty()) {
         ai.wave = None;
-        ai.next_attack = now + 40.0 * ai.pace.pause;
+        ai.next_attack = ai.after(now, 40.0);
     }
     if ai.wave.is_none() && now >= ai.next_attack && ai.threat.is_none() {
         let ready: Vec<&Obj> = combat
@@ -687,7 +697,7 @@ pub fn enemy_ai(
     }
     if disband {
         ai.wave = None;
-        ai.next_attack = now + 45.0 * ai.pace.pause;
+        ai.next_attack = ai.after(now, 45.0);
     }
 }
 

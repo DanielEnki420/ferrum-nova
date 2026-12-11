@@ -91,6 +91,8 @@ pub struct MatchConfig {
     pub autostart: bool,
     /// Duell gegen einen Menschen: (Raum, Schlüssel) aus `?duell=…&k=…`
     pub duell: Option<(String, String)>,
+    /// Kolonie-Modus (colony.rs): Aufbauen, Wellen bei jeder Finsternis, `?kolonie=1`
+    pub kolonie: bool,
 }
 
 impl MatchConfig {
@@ -101,6 +103,9 @@ impl MatchConfig {
         }
         if self.autostart {
             q += "&auto=1";
+        }
+        if self.kolonie {
+            q += "&kolonie=1";
         }
         if let Some((room, key)) = &self.duell {
             q = format!("?duell={room}&k={key}");
@@ -123,6 +128,7 @@ impl MatchConfig {
                 }
                 "m" => cfg.mission = v.parse().unwrap_or(0),
                 "auto" => cfg.autostart = v != "0",
+                "kolonie" => cfg.kolonie = v != "0",
                 "duell" => room = Some(v.to_string()),
                 "k" => key = Some(v.to_string()),
                 _ => {}
@@ -134,6 +140,7 @@ impl MatchConfig {
             cfg.duell = Some((r, k));
             cfg.mission = 0;
             cfg.autostart = false;
+            cfg.kolonie = false;
         }
         cfg
     }
@@ -328,6 +335,8 @@ pub enum FrameButton {
     Surrender,
     /// Neuigkeiten-Fenster schließen
     CloseNews,
+    /// Kolonie-Modus starten (colony.rs)
+    Colony,
 }
 
 /// Nur im Einzelspieler sichtbar
@@ -532,6 +541,7 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
             (text("Echtzeitstrategie", 16.0, DIM), Node { margin: UiRect::bottom(px(22)), ..default() }),
             button(FrameButton::Start, "Gefecht starten", 280.0),
             button(FrameButton::Campaign, "Kampagne", 280.0),
+            button(FrameButton::Colony, "Kolonie", 280.0),
             button(FrameButton::CreateDuel, "Duell erstellen", 280.0),
             (text("Schwierigkeit", 14.0, DIM), Node { margin: UiRect::top(px(16)), ..default() }),
             (
@@ -688,6 +698,11 @@ fn begin(cfg: &MatchConfig, ai: &mut AiState, phase: &mut Phase) {
     let (first, wave) = cfg.difficulty.first_attack();
     ai.next_attack = first * crate::campaign::current(cfg).map_or(1.0, |m| m.attack_delay);
     ai.wave_size = wave;
+    // Kolonie: VAAR greift nur bei der Finsternis an (halkyon.rs)
+    ai.colony = cfg.kolonie;
+    if cfg.kolonie {
+        ai.next_attack = f32::INFINITY;
+    }
     ai.pace = cfg.difficulty.pace();
     *phase = Phase::Playing;
 }
@@ -780,7 +795,8 @@ pub fn frame_buttons(
             *phase = Phase::Playing;
         }
         FrameButton::Again => relaunch(&MatchConfig { autostart: true, ..cfg.clone() }),
-        FrameButton::Menu => relaunch(&MatchConfig { autostart: false, mission: 0, duell: None, ..cfg.clone() }),
+        FrameButton::Menu => relaunch(&MatchConfig { autostart: false, mission: 0, duell: None, kolonie: false, ..cfg.clone() }),
+        FrameButton::Colony => relaunch(&MatchConfig { autostart: true, mission: 0, duell: None, kolonie: true, ..cfg.clone() }),
         FrameButton::Sound => prefs.sfx = !prefs.sfx,
         FrameButton::Music => prefs.music = !prefs.music,
         FrameButton::Era => *era = era.next(),
@@ -1072,7 +1088,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));
@@ -1082,6 +1098,11 @@ mod tests {
         assert_eq!((native.difficulty, native.mission, native.autostart), (Difficulty::Leicht, 0, true));
         let empty = MatchConfig::parse("".split('&'));
         assert_eq!((empty.difficulty, empty.autostart), (Difficulty::Normal, false));
+        // Kolonie-Modus übersteht den Neustart ("Nochmal"), ein Duell schaltet ihn ab
+        let colony = MatchConfig { kolonie: true, autostart: true, ..MatchConfig::default() };
+        assert_eq!(colony.query(), "?d=normal&auto=1&kolonie=1");
+        assert!(MatchConfig::parse(colony.query().trim_start_matches('?').split('&')).kolonie);
+        assert!(!MatchConfig::parse("duell=abc&k=def&kolonie=1".split('&')).kolonie);
     }
 
     #[test]

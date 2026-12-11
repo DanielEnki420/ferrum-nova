@@ -9,6 +9,7 @@ mod atmo;
 mod audio;
 mod buildings;
 mod campaign;
+mod colony;
 mod components;
 mod construction;
 mod era;
@@ -111,6 +112,7 @@ fn main() {
         .add_message::<fx::FxEvent>()
         .add_systems(Startup, fog::setup_fog.before(world::setup_world).before(vegetation::setup_vegetation))
         .add_systems(Startup, (world::setup_world, input::setup_camera, hud::setup_hud, hud::setup_perf, minimap::setup_minimap, splat::load_terrain_textures, vegetation::setup_vegetation, atmo::setup_atmo, frame::setup_frame, frame::autostart, audio::setup_audio))
+        .add_systems(Startup, colony::setup_colony)
         .add_systems(Startup, (campaign::setup_mission.after(world::setup_world), campaign::setup_mission_hud.after(hud::setup_hud), halkyon::setup_eclipse_hud.after(hud::setup_hud), vaar::setup_vaar_hud.after(hud::setup_hud)))
         // Eingabe: erzeugt Befehle (net::cmd::Outbox), danach rechnet der Takt die Ticks
         .add_systems(
