@@ -177,7 +177,7 @@ fn structure(c: &mut Commands, kit: &ModelKit, team: Team, kind: BuildingKind, p
         BuildingKind::Raffinerie => {
             c.entity(root).insert(Depot);
         }
-        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld => {}
+        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld | BuildingKind::Gewaechshaus => {}
         BuildingKind::Raketenturm => {
             c.entity(root).insert(Weapon { range: 24.0, damage: 30.0, cooldown: 2.2, timer: 0.0, projectile_speed: 22.0, rocket: true, splash: 2.5, arc: 0.0 });
         }
@@ -322,6 +322,8 @@ pub fn placement_input(
         (KeyCode::Period, BuildingKind::Wohnmodul),
         (KeyCode::Digit0, BuildingKind::Kraftwerk),
         (KeyCode::Comma, BuildingKind::Solarfeld),
+        // auf deutschen Tastaturen die Taste "-"
+        (KeyCode::Slash, BuildingKind::Gewaechshaus),
     ] {
         if keys.just_pressed(key) {
             placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };

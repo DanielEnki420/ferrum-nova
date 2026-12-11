@@ -1066,3 +1066,68 @@ pub fn build_solar(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
         vents: Vec::new(),
     }
 }
+
+/// Gewächshaus: Glashalle mit Tonnendach über Pflanzbeeten, Wassertank und Lüfter
+pub fn build_greenhouse(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let leaf = lin(Color::srgb(0.20, 0.42, 0.18));
+    let soil = lin(Color::srgb(0.22, 0.16, 0.11));
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let mut glass = Geo::default();
+    let top = 0.3;
+    foundation(&mut g, 5.6, 0.6, top);
+    let (len, r) = (4.6f32, 1.7f32);
+    // Sockelwand, Beete mit Pflanzen
+    g.extrude_y(&chamfered(len + 0.2, 2.0 * r + 0.2, 0.1), top, top + 0.35, 1.0, 0.0, p.paint_dark);
+    for z in [-0.8f32, 0.8] {
+        g.cuboid(Vec3::new(0.0, top + 0.45, z), Vec3::new(len - 0.6, 0.2, 0.9), Quat::IDENTITY, soil);
+        for i in 0..7 {
+            let x = -1.8 + i as f32 * 0.6;
+            g.mesh(
+                Sphere::new(0.22).mesh().ico(0).expect("Pflanze"),
+                Transform::from_translation(Vec3::new(x, top + 0.68, z + if i % 2 == 0 { 0.15 } else { -0.15 })),
+                leaf,
+            );
+        }
+    }
+    // Tonnendach aus Glas mit Stahlbögen
+    let arc = |x: f32| -> Vec<Vec3> {
+        (0..=10).map(|k| {
+            let a = std::f32::consts::PI * k as f32 / 10.0;
+            Vec3::new(x, top + 0.35 + a.sin() * r * 0.95, -a.cos() * r)
+        }).collect()
+    };
+    let (a, b) = (arc(-len / 2.0), arc(len / 2.0));
+    glass.loft(&a, &b, Vec3::ONE);
+    glass.loft(&b, &a, Vec3::ONE);
+    for i in 0..6 {
+        let x = -len / 2.0 + i as f32 * len / 5.0;
+        let pts = arc(x);
+        for w in pts.windows(2) {
+            beam(&mut g, w[0], w[1], 0.06, p.metal);
+        }
+    }
+    // Giebelwände: Rahmen und Tür
+    for x in [-len / 2.0, len / 2.0] {
+        g.cuboid(Vec3::new(x, top + 0.35 + r * 0.45, 0.0), Vec3::new(0.06, r * 0.9, 0.08), Quat::IDENTITY, p.metal);
+    }
+    g.cuboid(Vec3::new(len / 2.0 + 0.02, top + 0.9, 0.0), Vec3::new(0.04, 1.1, 0.7), Quat::IDENTITY, p.steel_dark);
+    // Wassertank, Lüfterkasten, Kennstreifen
+    g.cyl(Vec3::new(-len / 2.0 - 0.55, top + 0.8, 1.2), 0.45, 1.6, Vec3::Y, 14, p.paint);
+    g.cyl(Vec3::new(-len / 2.0 - 0.55, top + 1.2, 1.2), 0.47, 0.1, Vec3::Y, 14, p.marking);
+    g.cuboid(Vec3::new(-len / 2.0 - 0.5, top + 0.4, -1.1), Vec3::new(0.7, 0.8, 0.8), Quat::IDENTITY, p.metal);
+    glow.cuboid(Vec3::new(0.0, top + 0.37, 1.81), Vec3::new(len - 0.4, 0.04, 0.02), Quat::IDENTITY, Vec3::ONE);
+    g.weather(p.dust, 0.6, 0.35);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Gewächshaus")),
+        glow: meshes.add(glow.build().expect("Gewächshaus-Licht")),
+        glass: Some(meshes.add(glass.build().expect("Gewächshaus-Glas"))),
+        lamps: None,
+        head: None,
+        spin: None,
+        door: None,
+        height: 2.4,
+        vents: Vec::new(),
+    }
+}

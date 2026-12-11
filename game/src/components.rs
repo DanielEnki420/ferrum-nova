@@ -288,6 +288,8 @@ pub enum BuildingKind {
     Kraftwerk,
     /// Kolonie: Energie ohne Arbeiter, nichts in der Finsternis
     Solarfeld,
+    /// Kolonie: Nahrung und Sauerstoff für 15 Kolonisten
+    Gewaechshaus,
 }
 
 impl BuildingKind {
@@ -305,6 +307,7 @@ impl BuildingKind {
             BuildingKind::Wohnmodul => "Wohnmodul",
             BuildingKind::Kraftwerk => "Kraftwerk",
             BuildingKind::Solarfeld => "Solarfeld",
+            BuildingKind::Gewaechshaus => "Gewächshaus",
         }
     }
     pub fn short_name(self) -> &'static str {
@@ -313,6 +316,7 @@ impl BuildingKind {
             BuildingKind::Raketenturm => "Raketen",
             BuildingKind::Wohnmodul => "Wohnen",
             BuildingKind::Solarfeld => "Solar",
+            BuildingKind::Gewaechshaus => "Garten",
             k => k.name(),
         }
     }
@@ -328,6 +332,7 @@ impl BuildingKind {
             BuildingKind::Wohnmodul => [80, 0],
             BuildingKind::Kraftwerk => [150, 30],
             BuildingKind::Solarfeld => [60, 0],
+            BuildingKind::Gewaechshaus => [100, 0],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -341,6 +346,7 @@ impl BuildingKind {
             BuildingKind::Wohnmodul => 10.0,
             BuildingKind::Kraftwerk => 18.0,
             BuildingKind::Solarfeld => 8.0,
+            BuildingKind::Gewaechshaus => 12.0,
         }
     }
     pub fn hp(self) -> f32 {
@@ -354,6 +360,7 @@ impl BuildingKind {
             BuildingKind::Wohnmodul => 500.0,
             BuildingKind::Kraftwerk => 800.0,
             BuildingKind::Solarfeld => 300.0,
+            BuildingKind::Gewaechshaus => 400.0,
         }
     }
     /// Kollisionsradius
@@ -368,6 +375,7 @@ impl BuildingKind {
             BuildingKind::Wohnmodul => 2.6,
             BuildingKind::Kraftwerk => 3.4,
             BuildingKind::Solarfeld => 2.8,
+            BuildingKind::Gewaechshaus => 2.9,
         }
     }
     /// Mauer oder Tor

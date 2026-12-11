@@ -31,7 +31,7 @@ pub struct ModelKit {
     /// Beton und Bauteile der Gebäude (Farbe aus den Vertexfarben)
     pub building_mat: Handle<StandardMaterial>,
     /// Baubare Gebäude je Typ (Geschützturm, Raffinerie, Fabrik) und Team
-    pub structures: [[StructMeshes; 2]; 9],
+    pub structures: [[StructMeshes; 2]; 10],
     /// Bauvorschau: gültiger und ungültiger Platz
     pub ghost: [Handle<StandardMaterial>; 2],
     /// Lampen und Fenster: unbeleuchtet, Helligkeit in den Vertexfarben
@@ -137,6 +137,7 @@ impl ModelKit {
                 [buildings::build_habitat(PLAYER, meshes), buildings::build_habitat(ENEMY, meshes)],
                 [buildings::build_power_plant(PLAYER, meshes), buildings::build_power_plant(ENEMY, meshes)],
                 [buildings::build_solar(PLAYER, meshes), buildings::build_solar(ENEMY, meshes)],
+                [buildings::build_greenhouse(PLAYER, meshes), buildings::build_greenhouse(ENEMY, meshes)],
             ],
             ghost: [
                 ghost(mats, Color::srgba(0.35, 1.0, 0.5, 0.38)),

@@ -156,6 +156,7 @@ pub fn setup_hud(mut commands: Commands) {
             build_button(BuildItem::Structure(BuildingKind::Wohnmodul), "."),
             build_button(BuildItem::Structure(BuildingKind::Kraftwerk), "0"),
             build_button(BuildItem::Structure(BuildingKind::Solarfeld), ","),
+            build_button(BuildItem::Structure(BuildingKind::Gewaechshaus), "-"),
         ],
     ));
 
