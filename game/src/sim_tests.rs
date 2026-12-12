@@ -261,6 +261,9 @@ fn unit(app: &mut App, team: Team, kind: UnitKind, pos: Vec3, hp_frac: f32) -> E
         UnitKind::Spaeher => (110.0, 10.0, 1.3, 12.0),
         UnitKind::Bollwerk => (520.0, 4.0, 1.9, 13.0),
         UnitKind::Haubitze => (150.0, 4.2, 1.5, 27.0),
+        UnitKind::Schwaermer => (75.0, 9.0, 0.9, 1.4),
+        UnitKind::Speier => (120.0, 5.5, 1.2, 15.0),
+        UnitKind::Koloss => (950.0, 3.6, 2.0, 2.2),
     };
     let mut e = app.world_mut().spawn((
         Transform::from_translation(terrain::on_ground(pos)),
@@ -1011,3 +1014,101 @@ fn idle_units_do_not_chase_forever() {
     assert!(farthest < 30.0, "Panzer hat das Ziel {farthest:.0} m weit verfolgt");
     assert!(flat(end).distance(flat(home)) < 4.0, "Panzer ist nicht zurückgekehrt ({end})");
 }
+
+/// Kolonie gegen die Aliens: Mit der Finsternis kommt eine Welle aus der Gegend der fehlenden
+/// VAAR-Basis, sie zieht zur Kolonie, und ist sie besiegt, ist die Welle vorbei
+#[test]
+fn alien_wave_comes_with_the_eclipse() {
+    use crate::aliens::{alien_waves, wave_mix};
+    use crate::halkyon::{until_next, Eclipse};
+    let mut app = app();
+    {
+        let mut ai = app.world_mut().resource_mut::<AiState>();
+        ai.aliens = true;
+        ai.colony = true;
+    }
+    app.insert_resource(Eclipse { clock: 5.0, shade: 0.0 });
+    app.add_systems(Update, (snapshot, alien_waves).chain());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    // vor der Finsternis: nichts (10 Takte, damit der Befehlstakt genau mit dem Start zusammenfällt)
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!(app.world().resource::<AiState>().wave.is_none());
+    // die Finsternis beginnt
+    app.world_mut().resource_mut::<Eclipse>().clock = until_next(0.0) + 1.0;
+    app.update();
+    let members = app.world().resource::<AiState>().wave.as_ref().expect("Welle").members.clone();
+    let pace = app.world().resource::<AiState>().pace;
+    let (swarm, speier, koloss) = wave_mix(1, crate::colony::wave_size(1, &pace));
+    assert_eq!(members.len(), swarm + speier + koloss);
+    for e in &members {
+        let u = app.world().get::<Unit>(*e).unwrap();
+        assert!(u.kind.is_alien());
+        let p = app.world().get::<Transform>(*e).unwrap().translation;
+        assert!(flat(p).distance(flat(enemy_hq())) < 15.0, "Alien startet bei {p}");
+    }
+    // sie ziehen los: zum HQ der Kolonie
+    for _ in 0..12 {
+        app.update();
+    }
+    assert!(members.iter().all(|e| app.world().get::<MoveTo>(*e).is_some()), "Aliens bleiben stehen");
+    // dieselbe Finsternis bringt keine zweite Welle
+    let count = app.world_mut().query::<&Unit>().iter(app.world()).count();
+    for _ in 0..20 {
+        app.update();
+    }
+    assert_eq!(app.world_mut().query::<&Unit>().iter(app.world()).count(), count);
+    // besiegt: die Welle ist vorbei
+    for e in members {
+        app.world_mut().entity_mut(e).despawn();
+    }
+    for _ in 0..12 {
+        app.update();
+    }
+    assert!(app.world().resource::<AiState>().wave.is_none());
+}
+
+/// Gegen die Aliens gibt es kein gegnerisches HQ: die Partie gilt deshalb nicht als gewonnen
+#[test]
+fn colony_against_aliens_is_not_won_without_enemy_hq() {
+    use crate::units::check_outcome;
+    for aliens in [true, false] {
+        let mut app = app();
+        app.insert_resource(crate::frame::MatchConfig { kolonie: true, aliens, ..default() });
+        app.add_systems(Update, check_outcome);
+        spawn_hq(&mut app, PLAYER, player_hq());
+        app.update();
+        let want = if aliens { Outcome::Running } else { Outcome::Won };
+        assert_eq!(*app.world().resource::<Outcome>(), want, "Aliens {aliens}");
+    }
+}
+
+/// Ein Schwärmer beißt im Nahkampf: Schaden ohne sichtbares Geschoss
+#[test]
+fn schwaermer_bites_in_melee() {
+    use crate::units::{auto_target, combat, projectiles};
+    use crate::world::spawn_unit;
+    let mut app = app();
+    app.add_systems(Update, (snapshot, auto_target, combat, projectiles).chain());
+    let home = player_hq() + Vec3::new(12.0, 0.0, -12.0);
+    let (tank, bug) = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        let t = spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, home);
+        let b = spawn_unit(&mut c, &kit, ENEMY, UnitKind::Schwaermer, home + Vec3::new(2.5, 0.0, 0.0));
+        (t, b)
+    });
+    app.world_mut().flush();
+    let mut hidden = false;
+    for _ in 0..30 {
+        app.update();
+        let w = app.world_mut();
+        let mut q = w.query::<(&crate::components::Projectile, &Visibility)>();
+        hidden |= q.iter(w).any(|(p, v)| p.team == ENEMY && *v == Visibility::Hidden);
+    }
+    let hp = app.world().get::<Health>(tank).unwrap().hp;
+    assert!(hp < 220.0, "Panzer unverletzt");
+    assert!(hidden, "Biss als unsichtbares Geschoss");
+    assert!(app.world().get::<Health>(bug).unwrap().hp < 75.0, "Panzer wehrt sich");
+}
+

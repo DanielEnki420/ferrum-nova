@@ -41,7 +41,7 @@ fn duel_app() -> App {
         for (pos, kind, amount) in fields() {
             c.spawn((Transform::from_translation(terrain::on_ground(pos)), Visibility::default(), ResourceNode { kind, amount, max: amount }));
         }
-        crate::world::spawn_start_forces(&mut c, &kit);
+        crate::world::spawn_start_forces(&mut c, &kit, true);
         queue.apply(world);
     }
     app.insert_resource(kit);

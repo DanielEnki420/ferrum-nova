@@ -13,6 +13,7 @@ pub fn setup_world(
     mut images: ResMut<Assets<Image>>,
     mut wind_mats: ResMut<Assets<crate::vegetation::WindMaterial>>,
     pending: Option<Res<crate::save::PendingLoad>>,
+    cfg: Option<Res<crate::frame::MatchConfig>>,
 ) {
     let kit = ModelKit::new(&mut meshes, &mut mats);
     commands.insert_resource(FxKit::new(&mut meshes, &mut mats, &mut images));
@@ -203,7 +204,8 @@ pub fn setup_world(
 
     // Ein geladener Spielstand bringt seine eigenen HQs und Einheiten mit (save.rs)
     if pending.is_none() {
-        spawn_start_forces(&mut commands, &kit);
+        // Kolonie gegen die Aliens: keine VAAR-Basis, die Aliens kommen erst mit der Finsternis
+        spawn_start_forces(&mut commands, &kit, !cfg.is_some_and(|c| c.vs_aliens()));
     }
 
     commands.insert_resource(kit);
@@ -228,21 +230,25 @@ pub fn spawn_hq(commands: &mut Commands, kit: &ModelKit, team: Team, pos: Vec3) 
 }
 
 /// Hauptquartiere und Startarmeen beider Seiten
-pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit) {
-    for (team, pos) in [(PLAYER, player_hq()), (ENEMY, enemy_hq())] {
-        spawn_hq(commands, kit, team, pos);
+/// HQs und Startarmeen; ohne `vaar` nur die Seite des Spielers (Kolonie gegen die Aliens)
+pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit, vaar: bool) {
+    spawn_hq(commands, kit, PLAYER, player_hq());
+    if vaar {
+        spawn_hq(commands, kit, ENEMY, enemy_hq());
     }
-
-    // Startarmeen
     for i in 0..2 {
         let o = i as f32 * 2.8;
         spawn_unit(commands, kit, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(7.0 + o, 0.0, -7.0));
-        spawn_unit(commands, kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - o, 0.0, 7.0));
+        if vaar {
+            spawn_unit(commands, kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - o, 0.0, 7.0));
+        }
     }
     for i in 0..3 {
         let o = i as f32 * 2.8;
         spawn_unit(commands, kit, PLAYER, UnitKind::Panzer, player_hq() + Vec3::new(9.0 + o, 0.0, -1.0));
-        spawn_unit(commands, kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - o, 0.0, 1.0));
+        if vaar {
+            spawn_unit(commands, kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - o, 0.0, 1.0));
+        }
     }
 }
 
@@ -264,6 +270,10 @@ pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: Uni
         UnitKind::Spaeher => (110.0, 10.0, 1.3, Some(gun(12.0, 6.0, 0.3, 60.0))),
         UnitKind::Bollwerk => (520.0, 4.0, 1.9, Some(gun(13.0, 48.0, 2.0, 40.0))),
         UnitKind::Haubitze => (150.0, 4.2, 1.5, Some(Weapon { splash: 3.5, arc: 0.28, ..gun(27.0, 42.0, 4.5, 22.0) })),
+        // Aliens: Nahkämpfer mit kurzer Reichweite (Abstand zum Rand des Ziels), schnelles „Geschoss"
+        UnitKind::Schwaermer => (75.0, 9.0, 0.9, Some(gun(1.4, 6.0, 0.8, 80.0))),
+        UnitKind::Speier => (120.0, 5.5, 1.2, Some(Weapon { splash: 2.2, arc: 0.35, ..gun(15.0, 24.0, 2.4, 18.0) })),
+        UnitKind::Koloss => (950.0, 3.6, 2.0, Some(Weapon { splash: 2.8, ..gun(2.2, 55.0, 2.2, 80.0) })),
     };
     let facing = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
     let heading = Heading::from_dir(facing);
@@ -277,6 +287,10 @@ pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: Uni
     ));
     if let Some(w) = weapon {
         e.insert(w);
+    }
+    if kind.is_alien() {
+        // Aliens kennen keinen Rückzug zur Werkstatt und keinen Leinenbefehl: sie gehören zur Welle
+        e.insert(crate::ai::AiRole::Wave);
     }
     if kind == UnitKind::Sammler {
         e.insert(Harvester {

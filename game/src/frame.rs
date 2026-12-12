@@ -129,6 +129,8 @@ pub struct MatchConfig {
     /// Kartengröße ausdrücklich gewählt (Knopf oder `karte=` in der Adresse); sonst spielt die
     /// Kolonie auf der mittleren Karte
     pub size_set: bool,
+    /// Gegner in der Kolonie: Aliens statt VAAR (aliens.rs), `?gegner=aliens`
+    pub aliens: bool,
 }
 
 impl MatchConfig {
@@ -142,6 +144,11 @@ impl MatchConfig {
     /// Wahl die mittlere Karte (210 m, Konzept Schritt 6)
     pub fn map_size(&self) -> MapSize {
         if self.kolonie && !self.size_set { MapSize::Mittel } else { self.size }
+    }
+
+    /// Spielt diese Partie gegen die Aliens? (nur in der Kolonie)
+    pub fn vs_aliens(&self) -> bool {
+        self.kolonie && self.aliens
     }
 
     fn query(&self) -> String {
@@ -162,6 +169,10 @@ impl MatchConfig {
         }
         if self.laden {
             q += "&laden=1";
+        }
+        // die Wahl bleibt auch im Menü erhalten, sie wirkt aber nur in der Kolonie
+        if self.aliens {
+            q += "&gegner=aliens";
         }
         if let Some((room, key)) = &self.duell {
             q = format!("?duell={room}&k={key}");
@@ -186,6 +197,7 @@ impl MatchConfig {
                 "auto" => cfg.autostart = v != "0",
                 "kolonie" => cfg.kolonie = v != "0",
                 "laden" => cfg.laden = v != "0",
+                "gegner" => cfg.aliens = v == "aliens",
                 "karte" => {
                     if let Some(s) = MapSize::ALL.into_iter().find(|s| s.code() == v) {
                         cfg.size = s;
@@ -377,6 +389,8 @@ pub enum FrameButton {
     Diff(Difficulty),
     /// Kartengröße wählen
     Size(MapSize),
+    /// Gegner der Kolonie: VAAR (false) oder Aliens (true)
+    Foe(bool),
     Help,
     Resume,
     /// Kolonie: Spielstand speichern (Pausemenü)
@@ -639,6 +653,11 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
                     button(FrameButton::Size(MapSize::Gross), "Groß", 120.0),
                 ],
             ),
+            text("Gegner in der Kolonie", 14.0, DIM),
+            (
+                Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(16)), ..default() },
+                children![button(FrameButton::Foe(false), "VAAR", 180.0), button(FrameButton::Foe(true), "Aliens", 180.0)],
+            ),
             button(FrameButton::Help, "Steuerung", 280.0),
             sound_row(),
             era_row(),
@@ -788,6 +807,7 @@ fn begin(cfg: &MatchConfig, ai: &mut AiState, phase: &mut Phase) {
     ai.wave_size = wave;
     // Kolonie: VAAR greift nur bei der Finsternis an (halkyon.rs)
     ai.colony = cfg.kolonie;
+    ai.aliens = cfg.vs_aliens();
     if cfg.kolonie {
         ai.next_attack = f32::INFINITY;
     }
@@ -853,6 +873,7 @@ pub fn frame_buttons(
         }
         let on = matches!(b, FrameButton::Diff(d) if *d == cfg.difficulty)
             || matches!(b, FrameButton::Size(s) if *s == cfg.size && cfg.size_set)
+            || matches!(b, FrameButton::Foe(a) if *a == cfg.aliens)
             || (*b == FrameButton::Help && help.0)
             || (*b == FrameButton::Sound && prefs.sfx)
             || (*b == FrameButton::Music && prefs.music)
@@ -876,6 +897,7 @@ pub fn frame_buttons(
             cfg.size = s;
             cfg.size_set = true;
         }
+        FrameButton::Foe(a) => cfg.aliens = a,
         FrameButton::Diff(d) => {
             cfg.difficulty = d;
             if let Ok(mut t) = hint.single_mut() {
@@ -1059,7 +1081,7 @@ pub fn update_frame(
         }
         if let Ok(mut t) = story.single_mut() {
             **t = match (mission, won) {
-                _ if colony.is_some() => crate::colony::end_story(colony.unwrap(), crate::halkyon::finished(eclipse.clock), won),
+                _ if colony.is_some() => crate::colony::end_story(colony.unwrap(), crate::halkyon::finished(eclipse.clock), won, cfg.vs_aliens()),
                 (Some(m), true) => m.outro.into(),
                 (Some(_), false) => "Das HQ ist gefallen. VAAR hat die Kolonie zurückerobert.".into(),
                 (None, _) if left => "Dein Gegner hat das Duell verlassen.".into(),
@@ -1198,7 +1220,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false, size_set: false };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false, size_set: false, aliens: false };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));

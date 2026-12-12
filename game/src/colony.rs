@@ -357,12 +357,14 @@ pub fn colony_tick(
 }
 
 /// Text für den Endbildschirm: Grund und Kolonie-Statistik
-pub fn end_story(c: &Colony, waves: u32, won: bool) -> String {
+pub fn end_story(c: &Colony, waves: u32, won: bool, aliens: bool) -> String {
     let reason = match (c.end, won) {
         (Some(ColonyEnd::Funkspruch), _) => "Der Funkspruch hat die Erde erreicht. Die Antwort kommt sofort: Ein Schiff ist unterwegs.",
+        (Some(ColonyEnd::Wellen), _) if aliens => "Der Schwarm zieht sich in die Tiefe zurück. Nach der letzten Finsternis bleibt es still auf Nova.",
         (Some(ColonyEnd::Wellen), _) => "VAAR hat aufgegeben. Nach der letzten Finsternis bleibt es still auf Nova.",
         (Some(ColonyEnd::Verlassen), _) => "Die letzten Kolonisten haben die Kolonie verlassen.",
         (None, true) => "Die Kolonie hat überlebt.",
+        (None, false) if aliens => "Das HQ ist gefallen. Der Schwarm hat die Kolonie überrannt.",
         (None, false) => "Das HQ ist gefallen. VAAR hat die Kolonie überrannt.",
     };
     format!(
@@ -681,11 +683,12 @@ mod tests {
         c.colonists = 31.0;
         c.max_colonists = 47.0;
         c.end = Some(ColonyEnd::Funkspruch);
-        let s = end_story(&c, 4, true);
+        let s = end_story(&c, 4, true, false);
         assert!(s.contains("Funkspruch") && s.contains("4 von 10 Wellen") && s.contains("höchstens 47"), "{s}");
         c.end = None;
-        assert!(end_story(&c, 12, false).contains("HQ ist gefallen"));
-        assert!(end_story(&c, 12, false).contains("10 von 10"));
+        assert!(end_story(&c, 12, false, false).contains("HQ ist gefallen"));
+        assert!(end_story(&c, 12, false, false).contains("10 von 10"));
+        assert!(end_story(&c, 12, false, true).contains("Schwarm"));
     }
 
     #[test]

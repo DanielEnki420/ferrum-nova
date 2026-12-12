@@ -50,6 +50,8 @@ pub enum FxEvent {
     Track { pos: Vec3, rot: Quat, width: f32 },
     /// Kleine Flamme an schwer beschädigten Fahrzeugen
     Flame(Vec3),
+    /// Tod eines Aliens: Spritzer aus Säure und Schleim statt Explosion (Größe = Radius)
+    Splat { pos: Vec3, size: f32 },
 }
 
 /// Aussehen eines Partikels (Index in die Materialtabelle)
@@ -65,6 +67,10 @@ enum Look {
     Plasma = 6,
     /// Lichtbogen beim Schweißen
     Arc = 7,
+    /// leuchtende Säure der Aliens
+    Acid = 8,
+    /// dunkler Schleim
+    Goo = 9,
 }
 const LEVELS: usize = 10;
 
@@ -284,6 +290,8 @@ impl FxKit {
             add(mats, &shock, LinearRgba::rgb(3.0, 2.3, 1.6)),
             add(mats, &spark, LinearRgba::rgb(5.5, 1.4, 8.0)),
             add(mats, &spark, LinearRgba::rgb(4.0, 6.5, 9.0)),
+            add(mats, &spark, LinearRgba::rgb(2.6, 7.0, 0.8)),
+            blend(mats, &smoke, 0.16, 0.22, 0.08, 0.9),
         ];
         let scorch = std::array::from_fn(|i| {
             mats.add(StandardMaterial {
@@ -705,13 +713,71 @@ impl Spawner<'_, '_, '_> {
                 self.shockwave(ground, 7.0);
                 self.flash(pos, 2_500_000.0, 0.16, 22.0);
             }
+            // Biss und Schlag: kein Mündungsfeuer, der Treffer zeigt sich am Ziel
+            Caliber::Bite | Caliber::Smash => {}
+            Caliber::Acid => {
+                // Säure aus dem Schlund: grüner Sprühnebel
+                for _ in 0..5 {
+                    let v = dir * self.rng.range(2.0, 4.0) + self.rand_dir(0.2) * 0.8;
+                    let life = self.rng.range(0.25, 0.45);
+                    self.particle(Look::Acid, pos, v, life, 0.35, 0.15, 1.0);
+                }
+                self.particle(Look::Goo, pos + dir * 0.3, dir * 1.2 + Vec3::Y * 0.3, 0.9, 0.3, 1.0, 0.5);
+                self.flash_col(pos, 120_000.0, 0.08, 6.0, Color::srgb(0.5, 1.0, 0.25));
+            }
         }
+    }
+
+    /// Spritzer aus Säure und Schleim (Säuretreffer, Tod eines Aliens)
+    fn splat(&mut self, pos: Vec3, size: f32, glow: bool) {
+        let g = terrain::on_ground(pos);
+        for _ in 0..(6.0 + 6.0 * size) as usize {
+            let v = self.rand_dir(0.5) * self.rng.range(2.5, 6.0) * size.sqrt();
+            let life = self.rng.range(0.5, 0.9);
+            self.particle(Look::Goo, pos, v, life, 0.25 * size, 0.6 * size, 0.9).insert(Heavy);
+        }
+        if glow {
+            for _ in 0..(4.0 + 4.0 * size) as usize {
+                let v = self.rand_dir(0.4) * self.rng.range(3.0, 7.0);
+                let life = self.rng.range(0.3, 0.6);
+                self.particle(Look::Acid, pos, v, life, 0.3, 0.1, 1.0);
+            }
+            self.flash_col(pos + Vec3::Y * 0.5, 250_000.0 * size, 0.15, 6.0 + 3.0 * size, Color::srgb(0.5, 1.0, 0.25));
+        }
+        self.smoke(Look::Goo, g, 1 + size as usize, 0.7 * size, 1.4, 0.3, 0.3 * size, 0.6);
+        self.scorch(g, 0.8 * size, 25.0);
     }
 
     /// Einschlag je Waffenklasse und getroffener Oberfläche
     fn impact(&mut self, pos: Vec3, caliber: Caliber, surface: Surface) {
         let k = caliber.scale();
         let g = terrain::on_ground(pos);
+        match caliber {
+            Caliber::Bite => {
+                // Biss: kurzer Funkenstoß auf Metall, sonst nur Staub
+                if surface == Surface::Ground {
+                    self.dust_ring(g, 4, 0.5, 0.8);
+                } else {
+                    self.sparks(pos, 5, 5.0);
+                }
+                return;
+            }
+            Caliber::Acid => {
+                self.splat(pos, 1.3, true);
+                return;
+            }
+            Caliber::Smash => {
+                // Schlag: Druckwelle und Staubring am Boden
+                self.sparks(pos, 10, 7.0);
+                self.dust_ring(g, 12, 2.4, 2.6);
+                self.shockwave(g, 5.5);
+                if surface != Surface::Ground {
+                    self.debris(pos, 4, 6.0, surface == Surface::Armor, 0.2);
+                }
+                return;
+            }
+            _ => {}
+        }
         match surface {
             Surface::Armor => {
                 // Stahl: Funkenregen und Querschläger
@@ -878,6 +944,7 @@ pub fn spawn_effects(
                 let v = Vec3::new(s.rng.range(-0.2, 0.2), 2.2, s.rng.range(-0.2, 0.2));
                 s.particle(Look::Fire, pos, v, life, 0.5, 0.15, 1.0);
             }
+            FxEvent::Splat { pos, size } => s.splat(pos + Vec3::Y * 0.5 * size, size, true),
             FxEvent::Puff { pos, dark } => {
                 let look = if dark { Look::SmokeDark } else { Look::SmokeLight };
                 s.smoke(look, pos, 1, 0.9, 2.0, 0.9, 0.1, if dark { 0.7 } else { 0.5 });
@@ -1090,7 +1157,7 @@ pub fn damage_smoke(
     time: Res<Time>,
     mut timer: Local<f32>,
     mut rng: ResMut<Rng>,
-    q: Query<(&Transform, &Health, Has<Building>)>,
+    q: Query<(&Transform, &Health, Has<Building>, Option<&Unit>)>,
     mut w: MessageWriter<FxEvent>,
 ) {
     *timer -= time.delta_secs();
@@ -1098,7 +1165,11 @@ pub fn damage_smoke(
         return;
     }
     *timer = 0.25;
-    for (t, h, building) in &q {
+    for (t, h, building, unit) in &q {
+        // Aliens rauchen nicht
+        if unit.is_some_and(|u| u.kind.is_alien()) {
+            continue;
+        }
         let frac = h.hp / h.max;
         if frac < 0.45 && rng.next_f32() < 0.9 - frac {
             let up = if building { 4.0 } else { 1.2 };

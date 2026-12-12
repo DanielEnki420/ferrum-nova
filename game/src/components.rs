@@ -24,6 +24,12 @@ pub enum UnitKind {
     Bollwerk,
     /// Selbstfahrende Haubitze mit großer Reichweite und Flächenschaden (braucht eine Fabrik)
     Haubitze,
+    /// Aliens (nur Kolonie-Modus, Gegner „Aliens"): schnell, schwach, beißt im Nahkampf
+    Schwaermer,
+    /// Alien: spuckt Säure auf Entfernung, Flächenschaden
+    Speier,
+    /// Alien: langsam, sehr zäh, zerschmettert im Nahkampf mit Flächenschaden
+    Koloss,
 }
 
 /// Lage des drehbaren Aufbaus: Neigung, Höhe und Versatz des Drehpunkts in der Wanne
@@ -43,6 +49,24 @@ impl UnitKind {
         UnitKind::Werfer,
         UnitKind::Haubitze,
     ];
+    /// Alien-Einheiten: nicht baubar, nicht in `ALL` (HUD, KI und Duell kennen nur die sechs Fahrzeuge)
+    pub const ALIENS: [UnitKind; 3] = [UnitKind::Schwaermer, UnitKind::Speier, UnitKind::Koloss];
+    /// Alle Typen in fester Reihenfolge für den Spielstand (nur hinten anfügen)
+    pub const SAVED: [UnitKind; 9] = [
+        UnitKind::Sammler,
+        UnitKind::Spaeher,
+        UnitKind::Panzer,
+        UnitKind::Bollwerk,
+        UnitKind::Werfer,
+        UnitKind::Haubitze,
+        UnitKind::Schwaermer,
+        UnitKind::Speier,
+        UnitKind::Koloss,
+    ];
+
+    pub fn is_alien(self) -> bool {
+        matches!(self, UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss)
+    }
 
     pub fn idx(self) -> usize {
         self as usize
@@ -55,6 +79,9 @@ impl UnitKind {
             UnitKind::Spaeher => "Späher",
             UnitKind::Bollwerk => "Bollwerk",
             UnitKind::Haubitze => "Haubitze",
+            UnitKind::Schwaermer => "Schwärmer",
+            UnitKind::Speier => "Speier",
+            UnitKind::Koloss => "Koloss",
         }
     }
     pub fn short_name(self) -> &'static str {
@@ -72,6 +99,9 @@ impl UnitKind {
             UnitKind::Spaeher => [60, 10],
             UnitKind::Bollwerk => [220, 90],
             UnitKind::Haubitze => [150, 110],
+            UnitKind::Schwaermer => [40, 0],
+            UnitKind::Speier => [90, 30],
+            UnitKind::Koloss => [300, 100],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -82,6 +112,7 @@ impl UnitKind {
             UnitKind::Spaeher => 3.5,
             UnitKind::Bollwerk => 9.0,
             UnitKind::Haubitze => 8.0,
+            UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => 1.0,
         }
     }
     /// Schwere Typen lassen sich erst mit einer fertigen Fabrik bauen
@@ -91,14 +122,14 @@ impl UnitKind {
     /// Spurweite (Abstand Mitte Kette/Rad zur Fahrzeugmitte)
     pub fn gauge(self) -> f32 {
         match self {
-            UnitKind::Bollwerk => 0.95,
+            UnitKind::Bollwerk | UnitKind::Koloss => 0.95,
             UnitKind::Spaeher => 0.78,
             _ => 0.72,
         }
     }
     pub fn mount(self) -> Option<Mount> {
         match self {
-            UnitKind::Sammler => None,
+            UnitKind::Sammler | UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => None,
             UnitKind::Panzer => Some(Mount { tilt: 0.0, y: 0.86, z: 0.1 }),
             UnitKind::Werfer => Some(Mount { tilt: 0.35, y: 1.05, z: 0.25 }),
             UnitKind::Spaeher => Some(Mount { tilt: 0.0, y: 1.08, z: 0.15 }),
@@ -113,6 +144,9 @@ impl UnitKind {
             UnitKind::Spaeher => (1.5, 1.3),
             UnitKind::Bollwerk => (3.0, 1.25),
             UnitKind::Haubitze => (2.2, 2.6),
+            UnitKind::Schwaermer => (0.9, 0.5),
+            UnitKind::Speier => (1.6, 1.9),
+            UnitKind::Koloss => (1.8, 1.2),
             _ => (2.2, 1.05),
         }
     }
@@ -123,6 +157,9 @@ impl UnitKind {
             UnitKind::Bollwerk => Caliber::Heavy,
             UnitKind::Haubitze => Caliber::Artillery,
             UnitKind::Werfer => Caliber::Rocket,
+            UnitKind::Schwaermer => Caliber::Bite,
+            UnitKind::Speier => Caliber::Acid,
+            UnitKind::Koloss => Caliber::Smash,
             _ => Caliber::Medium,
         }
     }
@@ -140,6 +177,12 @@ pub enum Caliber {
     /// Haubitze
     Artillery,
     Rocket,
+    /// Biss eines Schwärmers (Nahkampf, kein sichtbares Geschoss)
+    Bite,
+    /// Säureklumpen des Speiers
+    Acid,
+    /// Schlag des Kolosses (Nahkampf, Flächenschaden)
+    Smash,
 }
 
 impl Caliber {
@@ -151,7 +194,14 @@ impl Caliber {
             Caliber::Heavy => 1.45,
             Caliber::Artillery => 2.6,
             Caliber::Rocket => 2.2,
+            Caliber::Bite => 0.5,
+            Caliber::Acid => 1.4,
+            Caliber::Smash => 2.0,
         }
+    }
+    /// Nahkampf: kein Mündungsfeuer, kein sichtbares Geschoss
+    pub fn melee(self) -> bool {
+        matches!(self, Caliber::Bite | Caliber::Smash)
     }
 }
 

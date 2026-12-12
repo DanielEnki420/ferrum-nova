@@ -33,10 +33,15 @@ pub enum Sfx {
     Alert,
     Victory,
     Defeat,
+    /// Aliens: Biss, Säurespucke, Schlag, Tod (vorhandene Klänge, verfremdet über das Tempo)
+    Bite,
+    Spit,
+    Smash,
+    Squish,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 19] = [
+    const ALL: [Sfx; 23] = [
         Sfx::ShotLight,
         Sfx::ShotMedium,
         Sfx::ShotHeavy,
@@ -56,6 +61,10 @@ impl Sfx {
         Sfx::Alert,
         Sfx::Victory,
         Sfx::Defeat,
+        Sfx::Bite,
+        Sfx::Spit,
+        Sfx::Smash,
+        Sfx::Squish,
     ];
 
     fn file(self) -> &'static str {
@@ -79,6 +88,21 @@ impl Sfx {
             Sfx::Alert => "alert",
             Sfx::Victory => "victory",
             Sfx::Defeat => "defeat",
+            Sfx::Bite => "impact_armor",
+            Sfx::Spit => "rocket_launch",
+            Sfx::Smash => "explosion_small",
+            Sfx::Squish => "impact_ground",
+        }
+    }
+
+    /// Abspieltempo: höher klingt kleiner und schriller, tiefer schwerer
+    fn pitch(self) -> f32 {
+        match self {
+            Sfx::Bite => 1.9,
+            Sfx::Spit => 1.7,
+            Sfx::Smash => 0.6,
+            Sfx::Squish => 0.55,
+            _ => 1.0,
         }
     }
 
@@ -103,12 +127,16 @@ impl Sfx {
             Sfx::Denied => (0.45, 0.3, 1),
             Sfx::Alert => (0.55, 1.0, 1),
             Sfx::Victory | Sfx::Defeat => (0.8, 1.0, 1),
+            Sfx::Bite => (0.3, 0.06, 4),
+            Sfx::Spit => (0.45, 0.08, 4),
+            Sfx::Smash => (0.7, 0.12, 3),
+            Sfx::Squish => (0.6, 0.06, 5),
         }
     }
 
     /// Spielgeräusche hängen vom Ort ab, Meldungen nicht
     fn positional(self) -> bool {
-        (self as usize) <= Sfx::ExplosionBig as usize
+        (self as usize) <= Sfx::ExplosionBig as usize || matches!(self, Sfx::Bite | Sfx::Spit | Sfx::Smash | Sfx::Squish)
     }
 }
 
@@ -220,12 +248,17 @@ pub fn fx_sounds(mut fx: MessageReader<FxEvent>, mut out: MessageWriter<PlaySfx>
                     Caliber::Heavy => Sfx::ShotHeavy,
                     Caliber::Artillery => Sfx::ShotArtillery,
                     Caliber::Rocket => Sfx::Rocket,
+                    Caliber::Acid => Sfx::Spit,
+                    Caliber::Bite | Caliber::Smash => continue,
                 },
                 pos,
             ),
             FxEvent::Launch { pos, .. } => (Sfx::Rocket, pos),
             FxEvent::Impact { pos, caliber, surface } => (
                 match (caliber, surface) {
+                    (Caliber::Bite, _) => Sfx::Bite,
+                    (Caliber::Smash, _) => Sfx::Smash,
+                    (Caliber::Acid, _) => Sfx::Squish,
                     (Caliber::Artillery | Caliber::Rocket, _) => Sfx::ExplosionSmall,
                     (_, Surface::Armor) => Sfx::ImpactArmor,
                     _ => Sfx::ImpactGround,
@@ -233,6 +266,7 @@ pub fn fx_sounds(mut fx: MessageReader<FxEvent>, mut out: MessageWriter<PlaySfx>
                 pos,
             ),
             FxEvent::Death { pos, big, .. } => (if big { Sfx::ExplosionBig } else { Sfx::ExplosionSmall }, pos),
+            FxEvent::Splat { pos, .. } => (Sfx::Squish, pos),
             _ => continue,
         };
         out.write(PlaySfx { sfx, pos: Some(pos) });
@@ -334,7 +368,7 @@ pub fn play_sounds(
         last[i] = now;
         active[i] += 1;
         total += 1;
-        let speed = if r.sfx.positional() { rng.range(0.92, 1.08) } else { 1.0 };
+        let speed = r.sfx.pitch() * if r.sfx.positional() { rng.range(0.92, 1.08) } else { 1.0 };
         commands.spawn((
             AudioPlayer::new(sounds.bank(*era)[i].clone()),
             PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed, ..default() },

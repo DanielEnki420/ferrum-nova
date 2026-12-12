@@ -26,8 +26,9 @@ use crate::models::ModelKit;
 use crate::research::{Research, Tech};
 
 const MAGIC: &[u8; 4] = b"FNK1";
-/// 2: mit Forschung (research.rs), 3: mit Zufriedenheit; ältere Stände bleiben lesbar
-const VERSION: u8 = 3;
+/// 2: mit Forschung (research.rs), 3: mit Zufriedenheit, 4: mit Gegnerwahl (Aliens);
+/// ältere Stände bleiben lesbar
+const VERSION: u8 = 4;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
@@ -109,6 +110,8 @@ pub struct SaveData {
     /// Zufriedenheit und Trauer (colony.rs)
     pub mood: f32,
     pub grief: f32,
+    /// Gegner: Aliens statt VAAR (aliens.rs)
+    pub aliens: bool,
 }
 
 impl SaveData {
@@ -183,12 +186,12 @@ impl R<'_> {
         (n <= 5000).then_some(n)
     }
     fn unit_kind(&mut self) -> Option<UnitKind> {
-        UnitKind::ALL.get(self.u8()? as usize).copied()
+        UnitKind::SAVED.get(self.u8()? as usize).copied()
     }
 }
 
 fn unit_idx(k: UnitKind) -> u8 {
-    UnitKind::ALL.iter().position(|u| *u == k).unwrap_or(0) as u8
+    UnitKind::SAVED.iter().position(|u| *u == k).unwrap_or(0) as u8
 }
 
 /// FNV-1a, genügt gegen abgeschnittene oder verfälschte Stände
@@ -264,6 +267,7 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
     }
     w.f32(d.mood);
     w.f32(d.grief);
+    w.u8(d.aliens as u8);
     let sum = checksum(&w.0);
     w.u32(sum);
     w.0
@@ -341,6 +345,7 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
         }
     }
     (d.mood, d.grief) = if version >= 3 { (r.f32()?.clamp(0.0, 100.0), r.f32()?.max(0.0)) } else { (crate::colony::START_MOOD, 0.0) };
+    d.aliens = version >= 4 && r.u8()? == 1;
     // ohne eigenes HQ ist der Stand unbrauchbar
     (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
 }
@@ -427,7 +432,7 @@ pub fn delete() {
 
 /// Adresse zum Fortsetzen: Größe und Schwierigkeit kommen aus dem Stand
 pub fn continue_config(d: &SaveData) -> MatchConfig {
-    MatchConfig { difficulty: d.difficulty, size: d.size, size_set: true, autostart: true, kolonie: true, laden: true, mission: 0, duell: None }
+    MatchConfig { difficulty: d.difficulty, size: d.size, size_set: true, autostart: true, kolonie: true, laden: true, mission: 0, duell: None, aliens: d.aliens }
 }
 
 // ---------------------------------------------------------------- Spiel
@@ -509,6 +514,9 @@ pub fn apply_load(
             UnitKind::Spaeher => 110.0,
             UnitKind::Bollwerk => 520.0,
             UnitKind::Haubitze => 150.0,
+            UnitKind::Schwaermer => 75.0,
+            UnitKind::Speier => 120.0,
+            UnitKind::Koloss => 950.0,
         };
         ec.insert(Health { hp: u.hp, max });
         if u.kind == UnitKind::Sammler {
@@ -630,6 +638,7 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
         research_current: research.and_then(|r| r.current),
         mood: c.mood,
         grief: c.grief,
+        aliens: ai.aliens,
     }
 }
 
@@ -731,7 +740,7 @@ mod tests {
                     progress: (i % 3 == 0).then_some(0.4),
                 })
                 .collect(),
-            units: UnitKind::ALL
+            units: UnitKind::SAVED
                 .iter()
                 .map(|k| SavedUnit { team: PLAYER, kind: *k, pos: Vec3::new(1.0, 2.0, 3.0), yaw: 0.7, hp: 80.0, cargo: 12, plasma: true })
                 .collect(),
@@ -739,6 +748,7 @@ mod tests {
             research_current: Some((Tech::Fertigbau, 0.5)),
             mood: 72.5,
             grief: 4.0,
+            aliens: true,
         }
     }
 
@@ -764,8 +774,9 @@ mod tests {
         d.research_done.clear();
         d.research_current = None;
         (d.mood, d.grief) = (crate::colony::START_MOOD, 0.0);
+        d.aliens = false;
         let mut b = encode(&d);
-        b.truncate(b.len() - 4 - 8 - 5); // Prüfsumme, Zufriedenheit (8) und leeren Forschungsteil (5) weg
+        b.truncate(b.len() - 4 - 1 - 8 - 5); // Prüfsumme, Gegner (1), Zufriedenheit (8) und leeren Forschungsteil (5) weg
         b[4] = 1;
         let sum = checksum(&b);
         b.extend_from_slice(&sum.to_le_bytes());

@@ -103,6 +103,9 @@ pub fn unit_sight(kind: UnitKind) -> f32 {
         UnitKind::Spaeher => 28.0,
         UnitKind::Bollwerk => 16.0,
         UnitKind::Haubitze => 15.0,
+        UnitKind::Schwaermer => 14.0,
+        UnitKind::Speier => 18.0,
+        UnitKind::Koloss => 14.0,
     }
 }
 

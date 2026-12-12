@@ -5,6 +5,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod ai;
+mod aliens;
 mod atmo;
 mod audio;
 mod buildings;
@@ -186,6 +187,7 @@ fn main() {
                 fx::update_collapse,
                 fx::ambient_fx,
                 units::spin_wheels,
+                aliens::walk,
                 units::vehicle_visuals,
                 models::pulse_lights,
                 models::pulse_beacons,

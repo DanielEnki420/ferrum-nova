@@ -231,6 +231,14 @@ impl Geo {
         self.mesh(m, Transform::from_translation(center).with_rotation(rot), col);
     }
 
+    /// Farbe jeder Ecke neu berechnen: f(Lage, Normale, alte Farbe)
+    pub(crate) fn shade(&mut self, f: impl Fn(Vec3, Vec3, Vec3) -> Vec3) {
+        for ((p, n), c) in self.pos.iter().zip(self.nrm.iter()).zip(self.col.iter_mut()) {
+            let col = f(Vec3::from_array(*p), Vec3::from_array(*n), Vec3::new(c[0], c[1], c[2]));
+            *c = [col.x, col.y, col.z, 1.0];
+        }
+    }
+
     /// Staub nach unten hin, leichte Fleckigkeit, Kanten etwas aufgehellt
     pub(crate) fn weather(&mut self, dust: Vec3, dust_top: f32, amount: f32) {
         let hash = |x: f32| ((x.sin() * 43_758.547).fract()).abs();

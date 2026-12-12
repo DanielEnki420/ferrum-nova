@@ -282,11 +282,19 @@ pub fn conclude(
     mut obs: ResMut<VaarObs>,
     mut mem: ResMut<VaarMemory>,
     mut report: Query<&mut Text, With<VaarReport>>,
+    ai: Option<Res<AiState>>,
 ) {
     if *outcome == Outcome::Running || obs.done {
         return;
     }
     obs.done = true;
+    // gegen die Aliens hat VAAR nicht mitgespielt: nichts zu lernen
+    if ai.is_some_and(|a| a.aliens) {
+        if let Ok(mut t) = report.single_mut() {
+            **t = String::new();
+        }
+        return;
+    }
     let player_won = *outcome == Outcome::Won;
     let text = if stats.time < MIN_MATCH {
         "VAAR: Zu kurz, um daraus zu lernen.".to_string()
@@ -377,7 +385,12 @@ pub fn taunts(
     mut texts: Query<&mut Text>,
     mut sfx: MessageWriter<PlaySfx>,
     mut st: Local<TauntState>,
+    ai: Option<Res<AiState>>,
 ) {
+    // Aliens funken nicht
+    if ai.is_some_and(|a| a.aliens) {
+        return;
+    }
     let Ok((mut vis, children)) = radio.single_mut() else { return };
     st.age += time.delta_secs();
     if st.shown && st.age > 8.0 {

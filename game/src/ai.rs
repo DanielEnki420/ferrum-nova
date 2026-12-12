@@ -105,6 +105,8 @@ pub struct AiState {
     pub pace: AiPace,
     /// Kolonie-Modus: Wellen nur bei der Finsternis (halkyon.rs), sonst kein eigener Angriff
     pub colony: bool,
+    /// Kolonie gegen die Aliens: VAARs KI ruht, die Wellen kommen aus aliens.rs
+    pub aliens: bool,
 }
 
 /// Wie schnell die Gegner-KI Druck aufbaut
@@ -155,6 +157,7 @@ impl Default for AiState {
             scout_leg: 0,
             pace: AiPace::default(),
             colony: false,
+            aliens: false,
         }
     }
 }
@@ -285,6 +288,10 @@ pub fn enemy_ai(
     }
     let dt = time.delta_secs();
     ai.elapsed += dt;
+    // gegen die Aliens ruht VAAR; die Wellen führt aliens.rs
+    if ai.aliens {
+        return;
+    }
     ai.think -= dt;
     if ai.think > 0.0 {
         return;
@@ -734,6 +741,10 @@ pub fn ai_tactics(
     units: Query<(Entity, &Transform, &Team, &Unit, &Health, &Weapon, Option<&AttackTarget>, Has<AiRetreat>, Option<&AiKite>, Option<&AiRole>)>,
     info: Query<(&Health, Option<&Unit>, Option<&Structure>, Has<Weapon>)>,
 ) {
+    // Aliens weichen nicht zurück: VAARs Taktik gilt nur für VAAR
+    if ai.aliens {
+        return;
+    }
     ai.tactic -= time.delta_secs();
     if ai.tactic > 0.0 {
         return;

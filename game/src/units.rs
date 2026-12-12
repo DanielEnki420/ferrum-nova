@@ -62,7 +62,7 @@ fn dist2d(a: Vec3, b: Vec3) -> f32 {
 }
 
 /// Winkel b - a im Bereich [-PI, PI]
-fn angle_diff(a: f32, b: f32) -> f32 {
+pub(crate) fn angle_diff(a: f32, b: f32) -> f32 {
     (b - a + PI).rem_euclid(TAU) - PI
 }
 
@@ -195,6 +195,9 @@ pub fn combat(
             Caliber::Medium => (kit.tracer_mat[t_idx].clone(), Vec3::ONE),
             Caliber::Heavy => (kit.tracer_mat[t_idx].clone(), Vec3::new(1.5, 1.25, 1.5)),
             Caliber::Artillery => (kit.tracer_mat[t_idx].clone(), Vec3::new(2.0, 0.8, 2.0)),
+            Caliber::Acid => (kit.acid_mat.clone(), Vec3::new(3.2, 1.4, 3.2)),
+            // Nahkampf: das „Geschoss" bleibt unsichtbar, es trägt nur den Schaden ans Ziel
+            Caliber::Bite | Caliber::Smash => (kit.acid_mat.clone(), Vec3::ZERO),
         };
         commands.spawn((
             Mesh3d(kit.tracer.clone()),
@@ -202,6 +205,7 @@ pub fn combat(
             Transform::from_translation(from)
                 .with_rotation(Quat::from_rotation_arc(Vec3::Y, vel))
                 .with_scale(scale),
+            if caliber.melee() { Visibility::Hidden } else { Visibility::Inherited },
             NotShadowCaster,
             Projectile {
                 target: target.0,
@@ -639,8 +643,13 @@ pub fn deaths(
         if h.hp > 0.0 {
             continue;
         }
-        let wreck = unit.zip(team).map(|(u, team)| crate::fx::WreckInfo { kind: u.kind, team: *team, rot: t.rotation });
-        fx.write(FxEvent::Death { pos: t.translation, big: building.is_some_and(|b| b.radius > 2.5), wreck });
+        let organic = unit.is_some_and(|u| u.kind.is_alien());
+        let wreck = unit.zip(team).filter(|_| !organic).map(|(u, team)| crate::fx::WreckInfo { kind: u.kind, team: *team, rot: t.rotation });
+        if organic {
+            fx.write(FxEvent::Splat { pos: t.translation, size: unit.map_or(1.0, |u| u.radius) });
+        } else {
+            fx.write(FxEvent::Death { pos: t.translation, big: building.is_some_and(|b| b.radius > 2.5), wreck });
+        }
         match building {
             // Gebäude scheiden sofort aus dem Spiel aus, das Modell stürzt aber erst noch ein
             Some(b) => {
@@ -654,15 +663,17 @@ pub fn deaths(
     }
 }
 
-pub fn check_outcome(mut outcome: ResMut<Outcome>, hqs: Query<&Team, With<Hq>>) {
+pub fn check_outcome(mut outcome: ResMut<Outcome>, hqs: Query<&Team, With<Hq>>, cfg: Option<Res<crate::frame::MatchConfig>>) {
     if *outcome != Outcome::Running {
         return;
     }
     let player = hqs.iter().any(|t| *t == PLAYER);
     let enemy = hqs.iter().any(|t| *t == ENEMY);
+    // gegen die Aliens gibt es kein gegnerisches HQ: gewonnen wird über Wellen oder Funkspruch
+    let aliens = cfg.is_some_and(|c| c.vs_aliens());
     if !player {
         *outcome = Outcome::Lost;
-    } else if !enemy {
+    } else if !enemy && !aliens {
         *outcome = Outcome::Won;
     }
 }
@@ -810,7 +821,8 @@ pub fn vehicle_motion(
             fx.write(FxEvent::Dust { pos: back + side + Vec3::Y * 0.2, size: 0.5 + m.speed.abs() * 0.08 });
         }
         m.track_d -= signed.abs();
-        if m.track_d <= 0.0 {
+        // Aliens laufen: keine Fahrspuren
+        if m.track_d <= 0.0 && !unit.kind.is_alien() {
             m.track_d = 1.4;
             let rot = Quat::from_rotation_y(f32::atan2(-fwd.x, -fwd.z));
             fx.write(FxEvent::Track { pos: t.translation, rot, width: unit.kind.gauge() * 2.6 });

@@ -23,6 +23,11 @@ pub struct ModelKit {
     pub plasma_crystal: Handle<StandardMaterial>,
     /// Detailmodelle je Typ (Sammler, Panzer, Werfer) und Team
     pub vehicles: [[VehicleMeshes; 2]; 6],
+    /// Aliens (Schwärmer, Speier, Koloss) und ihre Stoffe: feuchte Haut, Leuchtdrüsen, Säure
+    pub aliens: [crate::aliens::AlienMeshes; 3],
+    pub alien_mat: Handle<StandardMaterial>,
+    pub alien_glow: Handle<StandardMaterial>,
+    pub acid_mat: Handle<StandardMaterial>,
     /// Fahrzeuglack: Farbe kommt aus den Vertexfarben
     pub vehicle_mat: Handle<StandardMaterial>,
     /// Lack bei schweren Schäden: verrußt und stumpf
@@ -107,6 +112,15 @@ impl ModelKit {
                 [vehicles::build_bollwerk(PLAYER, meshes), vehicles::build_bollwerk(ENEMY, meshes)],
                 [vehicles::build_haubitze(PLAYER, meshes), vehicles::build_haubitze(ENEMY, meshes)],
             ],
+            aliens: crate::aliens::build_all(meshes),
+            alien_mat: mats.add(StandardMaterial {
+                perceptual_roughness: 0.3,
+                metallic: 0.0,
+                reflectance: 0.6,
+                ..default()
+            }),
+            alien_glow: glow(mats, LinearRgba::rgb(2.4, 7.0, 0.8)),
+            acid_mat: glow(mats, LinearRgba::rgb(4.0, 11.0, 1.2)),
             vehicle_mat: mats.add(StandardMaterial {
                 perceptual_roughness: 0.58,
                 metallic: 0.22,
@@ -211,6 +225,10 @@ fn part(
 
 /// Baut das Modell an `root` und hängt Verweise auf Turm, Lackteile und Ladung an
 pub fn build_unit(c: &mut Commands, k: &ModelKit, root: Entity, team: Team, kind: UnitKind) {
+    if kind.is_alien() {
+        crate::aliens::build_model(c, k, root, kind);
+        return;
+    }
     let t = team.0 as usize;
     let vm = &k.vehicles[kind.idx()][t];
     let mut paint = vec![part(c, root, &vm.hull, &k.vehicle_mat, Transform::default())];
