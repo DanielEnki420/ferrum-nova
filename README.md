@@ -2,16 +2,18 @@
 
 [![Ferrum Nova im Browser: eigene Basis mit HQ, Panzern und Sammler zwischen Ferrit-Kristallen und einer Plasma-Quelle](docs/screenshot.jpg)](https://danielenki420.github.io/ferrum-nova/)
 
-**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.2 · [MIT-Lizenz](LICENSE)
+**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.3 · [MIT-Lizenz](LICENSE)
 
 Ein eigenes Echtzeitstrategie-Spiel in **Rust + Bevy 0.20**. Es läuft als WebAssembly im Browser und ist in eine **Astro**-Website eingebettet. Aus demselben Code lässt sich auch eine Desktop-Version bauen.
 
 **Eine Hommage an Thandor.** Ferrum Nova ist eine Verbeugung vor *Thandor – Die Invasion*, dem Echtzeitstrategie-Spiel des Hannoveraner Studios Innonics aus dem Jahr 2000 (Vertrieb: JoWooD). Von dort stammt die Lust auf schwere Fahrzeuge, Basisbau und Gefechte auf einer fremden Welt. Ferrum Nova ist aber kein Nachbau: Welt, Geschichte, Einheiten, Grafik und Klänge sind eigenständig entstanden. Name und Inhalte von Thandor gehören ihren Rechteinhabern.
 
-## Jetzt spielen (Version 0.2)
+## Jetzt spielen (Version 0.3)
 
 - **Im Browser gegen VAAR:** https://danielenki420.github.io/ferrum-nova/. Läuft direkt, ohne Installation und Anmeldung. Am besten in einem aktuellen Chrome, Edge oder Firefox am Desktop. In Safari schaltet sich ein Speichersparmodus ein (3D-Bild in einfacher Auflösung), weil Safari die Seite sonst bei großen Gefechten neu lädt.
 - **Duell 1 gegen 1:** Auf der Testversion bei Cloudflare mit Einladungslink. Sie ist passwortgeschützt, das Passwort gibt es auf Anfrage. „Duell erstellen“ auf GitHub Pages leitet dorthin weiter.
+
+Neu in 0.3: der Modus **Kolonie** (siehe unten). Dazu wählbare Kartengrößen (Klein, Mittel, Groß), Sammler, die den knapperen Rohstoff holen, und Einheiten, die selbst gewählte Ziele nur noch 20 m weit verfolgen.
 
 Neu in 0.2: Gebäude abreißen (halbe Kosten zurück) und versetzen, ganze Mauerlinien auf einmal abreißen, rundere Mauern, die an vorhandene Enden einrasten, echte Umlaute, ein Hinweis bei Grafikverlust statt schwarzem Bild und ein Speichersparmodus für Safari. Der Absturz beim Bau großer Mauern ist behoben.
 
@@ -91,6 +93,13 @@ cd web && npx astro preview
   3. **Im Nebel:** drei versteckte Relaisstationen finden und zerstören (neu: Bollwerk, Raketenturm).
   4. **Der Kern:** VAARs gut verteidigtes HQ zerstören (neu: Haubitze).
   Die Gegner-KI darf ebenfalls nur bauen, was die Mission erlaubt. Geschaffte Missionen schalten die nächste frei (im Browser gespeichert). Eine Mission lässt sich direkt über die Adresse starten: `?m=3`.
+- Kolonie (`game/src/colony.rs`, Knopf „Kolonie“ im Hauptmenü): Statt einer Basis gegen VAAR baut man eine Siedlung auf und muss zehn Angriffswellen überstehen. Jede Welle kommt mit einer Halkyon-Finsternis, der Countdown steht oben rechts. Die Kolonie spielt auf der mittleren Karte (210 m).
+  - **Kolonisten:** Die Siedlung beginnt mit 20 Kolonisten. Sie brauchen Wohnraum (Wohnmodul), Energie (Kraftwerk, Solarfeld) und Nahrung (Gewächshaus). Gebäude ohne Arbeiter oder Strom arbeiten langsamer. Mit Platz und Nahrung wächst die Kolonie, bei Mangel wandern Kolonisten ab.
+  - **Zufriedenheit** (0–100): Wohnraum, Versorgung, Energie, Fortschritt und Verluste bestimmen sie. Zufriedene Kolonisten arbeiten schneller und locken Zuzug an, unzufriedene wandern ab.
+  - **Labor:** sechs Forschungsvorhaben (`game/src/research.rs`), etwa Solarzellen II, Hydroponik, Zielsysteme und Funkverstärker. Zwei davon haben eine Voraussetzung.
+  - **Sieg:** zehn Wellen überstehen oder einen Funkmast bauen, der mit genug Energie zwei Minuten lang einen Funkspruch zur Erde sendet. Niederlage: das HQ geht verloren. Der Endbildschirm erzählt, wie es der Kolonie ergangen ist.
+  - **Gegner:** im Hauptmenü wählbar. VAAR greift wie gewohnt aus seiner Basis an. Die **Aliens** (`game/src/aliens.rs`) haben keine Basis, sondern zwei bis vier Nester (je nach Kartengröße), aus denen die Wellen kommen. Es gibt drei Arten mit eigenen Modellen und Effekten: den schnellen Schwärmer (Biss), den Speier (Säure auf Entfernung) und den zähen Koloss (Schlag mit Flächenschaden). Schwärmer bewachen die Nester. Nach jeder Finsternis wachsen die Nester, jedes zerstörte Nest macht die Wellen kleiner.
+  - **Speichern** (`game/src/save.rs`): nur zwischen den Wellen, von Hand im Pausemenü und automatisch nach jeder Finsternis. „Kolonie fortsetzen“ im Hauptmenü lädt den Stand. Er liegt im localStorage des Browsers.
 - Ton (`game/src/audio.rs`): Alle Geräusche und die Musik sind synthetisch erzeugt, ohne fremde Aufnahmen. `python3 tools/make_sounds.py` im Ordner `game` baut sie neu nach `assets/sounds`, die 2000-Fassung nach `assets/sounds/y2000` und die 1996-Fassung nach `assets/sounds/retro` (braucht ffmpeg). Mit `python3 tools/make_sounds.py y2000` (ebenso `now`, `retro`) entsteht nur eine Fassung. Waffen, Treffer und Explosionen werden mit der Entfernung zum Blickpunkt leiser, höchstens 24 Klänge spielen gleichzeitig. Meldungen gibt es für Baubeginn, fertiges Gebäude, neue Einheit, Befehl, Angriffsalarm, Sieg und Niederlage. Im Browser beginnt der Ton nach dem ersten Klick oder Tastendruck.
 - Nebel des Krieges (`game/src/fog.rs`): Unerkundetes Gelände ist dunkel, Erkundetes gedämpft, nur was eigene Einheiten und Gebäude sehen, ist hell (auch auf der Minikarte). Gegner im Nebel sind unsichtbar und nicht anwählbar, gegnerische Gebäude bleiben nach der Entdeckung sichtbar. Eigene Einheiten schießen nur auf Gesehenes; der Späher sieht am weitesten (28 m), die Haubitze schießt weiter (27 m), als sie sieht (15 m), und braucht Aufklärung.
 - Zeitsprung 2026 / 2000 / 1996 (`game/src/era.rs`, Taste **Z** oder Schalter im Menü): wechselt mitten im Gefecht reihum zwischen der heutigen Darstellung und zwei älteren Zeitaltern des Genres, ohne das Spiel anzuhalten. Ein eigener Shader (`game/assets/shaders/retro.wesl`) zeigt das kleinere Bild bildschirmfüllend, die moderne Nachbearbeitung (Kantenglättung, Tiefenunschärfe, dunkle Ränder) ist dabei aus.
@@ -167,12 +176,12 @@ Danach kennt das Pages-Projekt die Klasse über die Bindung in `web/wrangler.tom
 
 ## Mögliche nächste Schritte
 
-- Baukasten aus Chassis und Waffe, Forschungsbaum
-- Pionierfahrzeug, das Gebäude errichtet, und weitere Gebäudetypen (Forschung, Radar)
+- Baukasten aus Chassis und Waffe
+- Pionierfahrzeug, das Gebäude errichtet, und weitere Gebäudetypen (Radar)
+- Kolonie: Balance über mehrere Partien, weitere Alien-Arten
 - Diplomatie mit mehreren KI-Fraktionen
 - Duell: Wiederverbinden, Zuschauer, mehr als zwei Spieler
 - Texturen als KTX2 (GPU-komprimiert) statt JPG, sobald KTX-Software verfügbar ist
-- Eigene Schriftart mit Umlauten für das HUD (die eingebaute Bevy-Schrift kann keine Umlaute)
 
 ## Lizenz
 

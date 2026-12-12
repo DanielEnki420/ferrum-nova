@@ -97,6 +97,8 @@ weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `si
 
 ## Offene Fragen
 
-- Soll VAAR im Kolonie-Modus der Gegner sein, oder eine neue Alien-Fraktion?
-- Siegziel: Wellen überstehen, Funkmast, oder beides als Wahl?
+- ~~Soll VAAR im Kolonie-Modus der Gegner sein, oder eine neue Alien-Fraktion?~~ Beides, als
+  Wahl im Hauptmenü.
+- ~~Siegziel: Wellen überstehen, Funkmast, oder beides als Wahl?~~ Beides: Wer zuerst eines
+  erreicht, gewinnt.
 - ~~Größere Karte gleich zu Beginn oder erst später?~~ Mittel als Standard der Kolonie.

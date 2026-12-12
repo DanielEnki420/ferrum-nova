@@ -479,13 +479,14 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Gebäude abreißen: anklicken und Entf drücken, die halben Kosten kommen zurück.",
-    "Gebäude versetzen: anklicken, O drücken, neuen Platz klicken.",
-    "Doppelklick auf ein Mauerstück wählt die ganze Mauer, Entf reißt sie ab.",
-    "Rundere Mauern, die an vorhandenen Enden einrasten.",
-    "Echte Umlaute in allen Texten.",
-    "Safari: Speichersparmodus, das Spiel lädt nicht mehr neu.",
-    "Behoben: Absturz beim Bau großer Mauern.",
+    "Neuer Modus „Kolonie“: Baue eine Siedlung auf und überstehe zehn Wellen.",
+    "Kolonisten, Wohnraum, Energie, Versorgung und Zufriedenheit.",
+    "Funkmast: Ein Funkspruch zur Erde ist der zweite Weg zum Sieg.",
+    "Labor mit sechs Forschungsvorhaben.",
+    "Neuer Gegner: die Aliens mit Schwärmer, Speier, Koloss und Nestern.",
+    "Kartengröße wählbar: Klein, Mittel, Groß.",
+    "Kolonie speichern und später fortsetzen.",
+    "Einheiten jagen Gegner nicht mehr quer über die Karte.",
 ];
 #[derive(Component)]
 pub struct DiffHint;
@@ -623,45 +624,62 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
             });
     }
 
-    // Hauptmenü
+    // Hauptmenü: links die Spielarten, rechts die Einstellungen (passt so auch in 600 px Höhe)
+    let column = || Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() };
+    let label = |s: &'static str| (text(s, 14.0, DIM), Node { margin: UiRect::top(px(6)), ..default() });
     commands.spawn((overlay(MenuPanel, 50), children![(
         card(),
         children![
             text("FERRUM NOVA", 58.0, ACCENT),
-            (text("Echtzeitstrategie", 16.0, DIM), Node { margin: UiRect::bottom(px(22)), ..default() }),
-            button(FrameButton::Start, "Gefecht starten", 280.0),
-            button(FrameButton::Campaign, "Kampagne", 280.0),
-            button(FrameButton::Colony, "Kolonie", 280.0),
-            (button(FrameButton::Continue, "Kolonie fortsetzen", 280.0), ContinueOnly),
-            button(FrameButton::CreateDuel, "Duell erstellen", 280.0),
-            (text("Schwierigkeit", 14.0, DIM), Node { margin: UiRect::top(px(16)), ..default() }),
+            (text("Echtzeitstrategie", 16.0, DIM), Node { margin: UiRect::bottom(px(18)), ..default() }),
             (
-                Node { flex_direction: FlexDirection::Row, ..default() },
+                Node { flex_direction: FlexDirection::Row, column_gap: px(34), align_items: AlignItems::FlexStart, ..default() },
                 children![
-                    button(FrameButton::Diff(Difficulty::Leicht), "Leicht", 120.0),
-                    button(FrameButton::Diff(Difficulty::Normal), "Normal", 120.0),
-                    button(FrameButton::Diff(Difficulty::Schwer), "Schwer", 120.0),
+                    (
+                        column(),
+                        children![
+                            button(FrameButton::Start, "Gefecht starten", 280.0),
+                            button(FrameButton::Campaign, "Kampagne", 280.0),
+                            button(FrameButton::Colony, "Kolonie", 280.0),
+                            (button(FrameButton::Continue, "Kolonie fortsetzen", 280.0), ContinueOnly),
+                            button(FrameButton::CreateDuel, "Duell erstellen", 280.0),
+                            (Node { margin: UiRect::top(px(12)), ..default() }, children![button(FrameButton::Help, "Steuerung", 280.0)]),
+                            button(FrameButton::ForgetVaar, "VAAR vergessen lassen", 280.0),
+                        ],
+                    ),
+                    (
+                        column(),
+                        children![
+                            label("Schwierigkeit"),
+                            (
+                                Node { flex_direction: FlexDirection::Row, ..default() },
+                                children![
+                                    button(FrameButton::Diff(Difficulty::Leicht), "Leicht", 120.0),
+                                    button(FrameButton::Diff(Difficulty::Normal), "Normal", 120.0),
+                                    button(FrameButton::Diff(Difficulty::Schwer), "Schwer", 120.0),
+                                ],
+                            ),
+                            (text(cfg.difficulty.hint(), 13.0, DIM), DiffHint, TextLayout::justify(Justify::Center), Node { max_width: px(390), margin: UiRect::bottom(px(6)), ..default() }),
+                            label("Karte (ohne Wahl: Gefecht Klein, Kolonie Mittel)"),
+                            (
+                                Node { flex_direction: FlexDirection::Row, ..default() },
+                                children![
+                                    button(FrameButton::Size(MapSize::Klein), "Klein", 120.0),
+                                    button(FrameButton::Size(MapSize::Mittel), "Mittel", 120.0),
+                                    button(FrameButton::Size(MapSize::Gross), "Groß", 120.0),
+                                ],
+                            ),
+                            label("Gegner in der Kolonie"),
+                            (
+                                Node { flex_direction: FlexDirection::Row, ..default() },
+                                children![button(FrameButton::Foe(false), "VAAR", 185.0), button(FrameButton::Foe(true), "Aliens", 185.0)],
+                            ),
+                            sound_row(),
+                            era_row(),
+                        ],
+                    ),
                 ],
             ),
-            (text(cfg.difficulty.hint(), 13.0, DIM), DiffHint, Node { margin: UiRect::bottom(px(10)), ..default() }),
-            text("Kartengröße (ohne Wahl: Gefecht Klein, Kolonie Mittel)", 14.0, DIM),
-            (
-                Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(16)), ..default() },
-                children![
-                    button(FrameButton::Size(MapSize::Klein), "Klein", 120.0),
-                    button(FrameButton::Size(MapSize::Mittel), "Mittel", 120.0),
-                    button(FrameButton::Size(MapSize::Gross), "Groß", 120.0),
-                ],
-            ),
-            text("Gegner in der Kolonie", 14.0, DIM),
-            (
-                Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(16)), ..default() },
-                children![button(FrameButton::Foe(false), "VAAR", 180.0), button(FrameButton::Foe(true), "Aliens", 180.0)],
-            ),
-            button(FrameButton::Help, "Steuerung", 280.0),
-            sound_row(),
-            era_row(),
-            button(FrameButton::ForgetVaar, "VAAR vergessen lassen", 280.0),
         ],
     )]));
 
