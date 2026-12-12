@@ -126,7 +126,13 @@ pub fn auto_target(
             }
         }
         if let Some((t, _)) = best {
-            commands.entity(e).insert(AttackTarget(t));
+            let mut ec = commands.entity(e);
+            ec.insert(AttackTarget(t));
+            // Stehende Einheiten der Spieler (nicht die KI, die ihre Truppen selbst führt) merken sich
+            // ihren Platz und verfolgen nur ein Stück weit; im Angriffsmarsch gibt es keine Leine
+            if !moving && role.is_none() && !me.is_building {
+                ec.insert(Leash(me.pos));
+            }
         }
     }
 }
@@ -243,13 +249,14 @@ pub fn movement(
         Option<&GroupSpeed>,
         Has<HoldPosition>,
         Option<&mut Path>,
+        Option<&Leash>,
     )>,
     ids: Query<(Entity, Option<&NetId>), With<Unit>>,
 ) {
     let dt = time.delta_secs();
     // feste Reihenfolge: die Wegsuche hat ein Budget je Tick, wer zuerst fragt, kommt zuerst dran
     for e in crate::sim::in_order(ids.iter()) {
-        let Ok((e, unit, mut t, mut heading, mv, atk, w, group, hold, mut path)) = q.get_mut(e) else { continue };
+        let Ok((e, unit, mut t, mut heading, mv, atk, w, group, hold, mut path, leash)) = q.get_mut(e) else { continue };
         let me = flat(t.translation);
         let mut goal: Option<(Vec3, f32)> = None;
         let mut engaged = false;
@@ -257,6 +264,11 @@ pub fn movement(
             && let Some(tgt) = snap.get(&a.0) {
                 engaged = true;
                 let out_of_range = dist2d(me, tgt.pos) - tgt.radius > w.range * 0.95;
+                if let Some(home) = leash.filter(|l| dist2d(me, l.0) > LEASH) {
+                    // zu weit vom eigenen Platz: aufgeben und zurückfahren
+                    commands.entity(e).remove::<(AttackTarget, Leash)>().insert(MoveTo(flat(home.0)));
+                    continue;
+                }
                 if out_of_range && hold {
                     // Stellung halten: nicht nachfahren, Ziel aufgeben
                     commands.entity(e).remove::<AttackTarget>();

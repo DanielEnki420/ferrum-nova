@@ -117,7 +117,7 @@ pub fn spawn_marker(c: &mut Commands, kind: MarkerKind, pos: Vec3, target: Optio
 
 /// Alle laufenden Befehle aufheben (Stopp)
 pub fn clear_orders(ec: &mut EntityCommands) {
-    ec.remove::<(MoveTo, AttackMove, AttackTarget, Waypoints, Patrol, HoldPosition, GroupSpeed, FaceOnArrival)>();
+    ec.remove::<(MoveTo, AttackMove, AttackTarget, Leash, Waypoints, Patrol, HoldPosition, GroupSpeed, FaceOnArrival)>();
 }
 
 /// Eine Einheit der Auswahl, wie sie für Gruppenbefehle gebraucht wird

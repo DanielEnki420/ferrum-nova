@@ -251,6 +251,14 @@ pub struct MoveTo(pub Vec3);
 #[derive(Component)]
 pub struct AttackTarget(pub Entity);
 
+/// Ziel von selbst gewählt (nicht befohlen): der Platz, an dem die Einheit stand. Entfernt sie
+/// sich bei der Verfolgung weiter als `LEASH`, gibt sie auf und kehrt zurück (units.rs).
+#[derive(Component)]
+pub struct Leash(pub Vec3);
+
+/// So weit verfolgt eine Einheit ein selbst gewähltes Ziel (m)
+pub const LEASH: f32 = 20.0;
+
 /// Angriffsbewegung: unterwegs auf alles schießen, was in Sicht kommt
 #[derive(Component)]
 pub struct AttackMove;

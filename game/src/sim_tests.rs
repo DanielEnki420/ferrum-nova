@@ -981,3 +981,33 @@ fn colony_scout_holds_fire() {
         assert_eq!(fires, !colony, "Kolonie {colony}: Späher schießt {fires}");
     }
 }
+
+/// Eine stehende Einheit, die ein Ziel von selbst angreift, verfolgt es nicht endlos: Entfernt
+/// sich das Ziel weit von ihrem Platz, gibt sie auf und kehrt zurück. Sonst jagen die Panzer an
+/// der Basis VAARs Späher bis in deren Stellung.
+#[test]
+fn idle_units_do_not_chase_forever() {
+    use crate::units::{auto_target, snapshot};
+    use crate::world::spawn_unit;
+    let mut app = app();
+    app.add_systems(Update, (snapshot, auto_target, movement).chain());
+    let home = player_hq() + Vec3::new(12.0, 0.0, -12.0);
+    let (tank, scout) = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        let t = spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, home);
+        let s = spawn_unit(&mut c, &kit, ENEMY, UnitKind::Spaeher, home + Vec3::new(14.0, 0.0, 0.0));
+        (t, s)
+    });
+    app.world_mut().flush();
+    // der Späher fährt quer über die Karte davon
+    app.world_mut().entity_mut(scout).insert(MoveTo(enemy_hq()));
+    let mut farthest: f32 = 0.0;
+    for _ in 0..300 {
+        app.update();
+        let p = app.world().get::<Transform>(tank).unwrap().translation;
+        farthest = farthest.max(flat(p).distance(flat(home)));
+    }
+    let end = app.world().get::<Transform>(tank).unwrap().translation;
+    assert!(farthest < 30.0, "Panzer hat das Ziel {farthest:.0} m weit verfolgt");
+    assert!(flat(end).distance(flat(home)) < 4.0, "Panzer ist nicht zurückgekehrt ({end})");
+}
