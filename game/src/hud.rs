@@ -20,7 +20,15 @@ pub enum BuildItem {
 }
 
 pub const TOP_BAR_H: f32 = 36.0;
-pub const BOTTOM_PANEL_H: f32 = 96.0;
+pub const BOTTOM_PANEL_H: f32 = 100.0;
+/// Bauknopf: Breite, Höhe und Abstand; die Leiste hat zwei Reihen
+const BTN_W: f32 = 104.0;
+const BTN_H: f32 = 40.0;
+const BTN_GAP: f32 = 4.0;
+
+/// Behälter der Bauknöpfe (bricht nach der halben Knopfzahl in die zweite Reihe um)
+#[derive(Component)]
+pub struct BuildBar;
 
 #[derive(Component)]
 pub struct StockText;
@@ -86,11 +94,10 @@ fn build_button(item: BuildItem, key: &str) -> impl Bundle {
         BuildButton(item),
         RelativeCursorPosition::default(),
         Node {
-            width: px(96),
+            width: px(BTN_W),
             flex_shrink: 0.0,
-            height: px(56),
-            padding: UiRect::all(px(6)),
-            margin: UiRect::right(px(5)),
+            height: px(BTN_H),
+            padding: UiRect::axes(px(5), px(3)),
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(6)),
             justify_content: JustifyContent::Center,
@@ -99,7 +106,7 @@ fn build_button(item: BuildItem, key: &str) -> impl Bundle {
         },
         BorderColor::all(border),
         BackgroundColor(BTN),
-        children![label(text, 12.0)],
+        children![(label(text, 11.5), TextLayout::no_wrap())],
     )
 }
 
@@ -136,12 +143,21 @@ pub fn setup_hud(mut commands: Commands) {
             left: px(0),
             width: percent(100),
             height: px(BOTTOM_PANEL_H),
-            padding: UiRect::all(px(12)),
+            padding: UiRect::axes(px(12), px(8)),
             align_items: AlignItems::Center,
             ..default()
         },
         BackgroundColor(PANEL),
-        children![
+        children![(
+            Node {
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(BTN_GAP),
+                row_gap: px(BTN_GAP),
+                align_content: AlignContent::Center,
+                ..default()
+            },
+            BuildBar,
+            children![
             build_button(BuildItem::Unit(UnitKind::ALL[0]), UNIT_KEYS[0].1),
             build_button(BuildItem::Unit(UnitKind::ALL[1]), UNIT_KEYS[1].1),
             build_button(BuildItem::Unit(UnitKind::ALL[2]), UNIT_KEYS[2].1),
@@ -162,7 +178,8 @@ pub fn setup_hud(mut commands: Commands) {
             build_button(BuildItem::Structure(BuildingKind::Gewaechshaus), "-"),
             build_button(BuildItem::Structure(BuildingKind::Funkmast), "Ö"),
             build_button(BuildItem::Structure(BuildingKind::Labor), "Ä"),
-        ],
+            ],
+        )],
     ));
 
     // Ausgewählte Einheiten
@@ -391,12 +408,21 @@ fn label_col(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
 pub fn scale_ui(
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut ui_scale: ResMut<UiScale>,
-    buttons: Query<&Node, With<BuildButton>>,
+    buttons: Query<&Node, (With<BuildButton>, Without<BuildBar>)>,
+    mut bar: Query<&mut Node, With<BuildBar>>,
 ) {
     let Ok(win) = window.single() else { return };
-    // die Bauleiste muss ganz hineinpassen (je Knopf 101 px, im Kolonie-Modus sind es mehr)
-    let shown = buttons.iter().filter(|n| n.display != Display::None).count() as f32;
-    let need = (shown * 101.0 + 40.0).max(1250.0);
+    // zwei Reihen: die Leiste ist so breit wie die halbe Knopfzahl (aufgerundet)
+    let shown = buttons.iter().filter(|n| n.display != Display::None).count();
+    let per_row = shown.div_ceil(2).max(1) as f32;
+    let width = per_row * (BTN_W + BTN_GAP) - BTN_GAP;
+    if let Ok(mut n) = bar.single_mut()
+        && n.width != px(width)
+    {
+        n.width = px(width);
+    }
+    // die Leiste und die obere Zeile müssen ganz hineinpassen
+    let need = (width + 40.0).max(1250.0);
     let s = (win.width() / need).clamp(0.45, 1.0);
     if (ui_scale.0 - s).abs() > 0.01 {
         ui_scale.0 = s;
