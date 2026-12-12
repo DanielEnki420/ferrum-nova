@@ -98,6 +98,7 @@ pub fn circle(p: Vec3, r: f32, mut f: impl FnMut(usize)) {
 pub fn unit_sight(kind: UnitKind) -> f32 {
     match kind {
         UnitKind::Sammler => 13.0,
+        UnitKind::Pionier => 15.0,
         UnitKind::Panzer => 17.0,
         UnitKind::Werfer => 18.0,
         UnitKind::Spaeher => 28.0,

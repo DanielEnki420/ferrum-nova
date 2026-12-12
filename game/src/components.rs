@@ -24,6 +24,8 @@ pub enum UnitKind {
     Bollwerk,
     /// Selbstfahrende Haubitze mit großer Reichweite und Flächenschaden (braucht eine Fabrik)
     Haubitze,
+    /// Pionierfahrzeug mit Kran: erweitert den Bauradius, beschleunigt Baustellen, repariert
+    Pionier,
     /// Aliens (nur Kolonie-Modus, Gegner „Aliens"): schnell, schwach, beißt im Nahkampf
     Schwaermer,
     /// Alien: spuckt Säure auf Entfernung, Flächenschaden
@@ -49,10 +51,20 @@ impl UnitKind {
         UnitKind::Werfer,
         UnitKind::Haubitze,
     ];
-    /// Alien-Einheiten: nicht baubar, nicht in `ALL` (HUD, KI und Duell kennen nur die sechs Fahrzeuge)
+    /// Was das HQ bauen kann: `ALL` und der Pionier (die KI baut keinen Pionier)
+    pub const BUILDABLE: [UnitKind; 7] = [
+        UnitKind::Sammler,
+        UnitKind::Spaeher,
+        UnitKind::Panzer,
+        UnitKind::Bollwerk,
+        UnitKind::Werfer,
+        UnitKind::Haubitze,
+        UnitKind::Pionier,
+    ];
+    /// Alien-Einheiten: nicht baubar, nicht in `ALL` (HUD, KI und Duell kennen nur die Fahrzeuge)
     pub const ALIENS: [UnitKind; 3] = [UnitKind::Schwaermer, UnitKind::Speier, UnitKind::Koloss];
     /// Alle Typen in fester Reihenfolge für den Spielstand (nur hinten anfügen)
-    pub const SAVED: [UnitKind; 9] = [
+    pub const SAVED: [UnitKind; 10] = [
         UnitKind::Sammler,
         UnitKind::Spaeher,
         UnitKind::Panzer,
@@ -62,7 +74,13 @@ impl UnitKind {
         UnitKind::Schwaermer,
         UnitKind::Speier,
         UnitKind::Koloss,
+        UnitKind::Pionier,
     ];
+
+    /// Unbewaffnete Arbeitsfahrzeuge (zählen nicht zur Armee)
+    pub fn is_worker(self) -> bool {
+        matches!(self, UnitKind::Sammler | UnitKind::Pionier)
+    }
 
     pub fn is_alien(self) -> bool {
         matches!(self, UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss)
@@ -79,6 +97,7 @@ impl UnitKind {
             UnitKind::Spaeher => "Späher",
             UnitKind::Bollwerk => "Bollwerk",
             UnitKind::Haubitze => "Haubitze",
+            UnitKind::Pionier => "Pionier",
             UnitKind::Schwaermer => "Schwärmer",
             UnitKind::Speier => "Speier",
             UnitKind::Koloss => "Koloss",
@@ -99,6 +118,7 @@ impl UnitKind {
             UnitKind::Spaeher => [60, 10],
             UnitKind::Bollwerk => [220, 90],
             UnitKind::Haubitze => [150, 110],
+            UnitKind::Pionier => [120, 0],
             UnitKind::Schwaermer => [40, 0],
             UnitKind::Speier => [90, 30],
             UnitKind::Koloss => [300, 100],
@@ -112,6 +132,7 @@ impl UnitKind {
             UnitKind::Spaeher => 3.5,
             UnitKind::Bollwerk => 9.0,
             UnitKind::Haubitze => 8.0,
+            UnitKind::Pionier => 5.0,
             UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => 1.0,
         }
     }
@@ -129,7 +150,7 @@ impl UnitKind {
     }
     pub fn mount(self) -> Option<Mount> {
         match self {
-            UnitKind::Sammler | UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => None,
+            UnitKind::Sammler | UnitKind::Pionier | UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => None,
             UnitKind::Panzer => Some(Mount { tilt: 0.0, y: 0.86, z: 0.1 }),
             UnitKind::Werfer => Some(Mount { tilt: 0.35, y: 1.05, z: 0.25 }),
             UnitKind::Spaeher => Some(Mount { tilt: 0.0, y: 1.08, z: 0.15 }),

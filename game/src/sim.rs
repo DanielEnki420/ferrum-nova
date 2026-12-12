@@ -96,6 +96,7 @@ pub fn add_sim(app: &mut App) {
                 construction::place_buildings,
                 construction::rebuild,
                 construction::construct,
+                construction::pioneer_repair,
                 units::snapshot,
                 nav::update_grid,
                 units::auto_target,

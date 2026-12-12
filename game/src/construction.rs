@@ -76,6 +76,8 @@ pub struct Site {
     pub team: Team,
     pub wall: bool,
     pub gate: bool,
+    /// Pionier: erweitert nur den Bauradius, belegt keinen Platz
+    pub reach: bool,
 }
 
 pub fn can_place(kind: BuildingKind, pos: Vec3, team: Team, sites: &[Site], nodes: &[Vec3]) -> bool {
@@ -91,7 +93,7 @@ pub fn can_place(kind: BuildingKind, pos: Vec3, team: Team, sites: &[Site], node
     if !near_base {
         return false;
     }
-    let too_close = sites.iter().any(|s| {
+    let too_close = sites.iter().filter(|s| !s.reach).any(|s| {
         let own = s.team == team;
         let min = match (kind, s.wall, s.gate) {
             // Mauerstücke reihen sich aneinander, auch über Ecken
@@ -192,9 +194,18 @@ fn structure(c: &mut Commands, kit: &ModelKit, team: Team, kind: BuildingKind, p
 }
 
 type SiteQuery<'w, 's> = Query<'w, 's, (&'static Transform, &'static Building, &'static Team, Has<Wall>, Has<Gate>)>;
+/// Einheiten, die den Bauradius erweitern (Pioniere, siehe `Site::reach`)
+pub type PioneerQuery<'w, 's> = Query<'w, 's, (&'static Transform, &'static Team, &'static Unit), Without<Building>>;
 
-fn collect_sites(q: &SiteQuery) -> Vec<Site> {
-    q.iter().map(|(t, b, team, wall, gate)| Site { pos: t.translation, radius: b.radius, team: *team, wall, gate }).collect()
+fn collect_sites(q: &SiteQuery, pioneers: &PioneerQuery) -> Vec<Site> {
+    let mut list: Vec<Site> = q.iter().map(|(t, b, team, wall, gate)| Site { pos: t.translation, radius: b.radius, team: *team, wall, gate, reach: false }).collect();
+    list.extend(
+        pioneers
+            .iter()
+            .filter(|(_, _, u)| u.kind == UnitKind::Pionier)
+            .map(|(t, team, _)| Site { pos: t.translation, radius: 0.0, team: *team, wall: false, gate: false, reach: true }),
+    );
+    list
 }
 
 /// Mittelpunkte der 2-m-Mauerstücke von `a` Richtung `b` und das tatsächliche Linienende
@@ -306,9 +317,10 @@ pub fn placement_input(
     mut placing: ResMut<Placing>,
     mut outbox: ResMut<crate::net::cmd::Outbox>,
     sites: SiteQuery,
+    pioneers: PioneerQuery,
     walls: Query<(&Transform, &Team, &Structure), With<Building>>,
     nodes: Query<&Transform, With<ResourceNode>>,
-    mut ghosts: Query<(&mut Transform, &mut Visibility), (Without<Building>, Without<ResourceNode>)>,
+    mut ghosts: Query<(&mut Transform, &mut Visibility), (Without<Building>, Without<ResourceNode>, Without<Unit>)>,
     mut gizmos: Gizmos,
 ) {
     let me = crate::net::me();
@@ -367,7 +379,7 @@ pub fn placement_input(
         .filter(|c| !over_ui(win, *c, ui_scale.0))
         .and_then(|c| ground_point(camera, cam_t, c));
 
-    let mut site_list = collect_sites(&sites);
+    let mut site_list = collect_sites(&sites, &pioneers);
     // beim Versetzen zählt die alte Stelle nicht als belegt
     if let Some((_, old, _)) = moving {
         site_list.retain(|s| flat(s.pos).distance(flat(old)) > 0.01);
@@ -377,8 +389,10 @@ pub fn placement_input(
 
     // Bauradius um eigene Gebäude
     for s in site_list.iter().filter(|s| s.team == me && !s.wall) {
+        // Pioniere: eigener, grünlicher Kreis
         let c = terrain::on_ground(s.pos) + Vec3::Y * 0.3;
-        gizmos.circle(Isometry3d::new(c, Quat::from_rotation_x(PI / 2.0)), BUILD_RANGE + s.radius, Color::srgba(0.5, 0.8, 1.0, 0.25));
+        let col = if s.reach { Color::srgba(0.55, 1.0, 0.6, 0.3) } else { Color::srgba(0.5, 0.8, 1.0, 0.25) };
+        gizmos.circle(Isometry3d::new(c, Quat::from_rotation_x(PI / 2.0)), BUILD_RANGE + s.radius, col);
     }
 
     // --- Mauer: Linie von Klick zu Klick, Vorschau als Umrisse
@@ -411,7 +425,7 @@ pub fn placement_input(
             if valid {
                 budget[0] -= cost[0];
                 budget[1] -= cost[1];
-                sim.push(Site { pos: *c, radius: kind.radius(), team: me, wall: true, gate: false });
+                sim.push(Site { pos: *c, radius: kind.radius(), team: me, wall: true, gate: false, reach: false });
             }
             ok.push(valid);
             let col = if valid { Color::srgb(0.4, 1.0, 0.5) } else { Color::srgb(1.0, 0.35, 0.3) };
@@ -521,12 +535,13 @@ pub fn place_buildings(
     mut stock: ResMut<Stock>,
     kit: Res<ModelKit>,
     sites: SiteQuery,
+    pioneers: PioneerQuery,
     walls: Query<(Entity, &Transform, &Team, &Structure)>,
     nodes: Query<&Transform, With<ResourceNode>>,
     mut fx: MessageWriter<FxEvent>,
     unlocks: Option<Res<crate::campaign::Unlocks>>,
 ) {
-    let mut site_list = collect_sites(&sites);
+    let mut site_list = collect_sites(&sites, &pioneers);
     let node_list: Vec<Vec3> = nodes.iter().map(|t| t.translation).collect();
     let mut masts: Vec<Team> = walls.iter().filter(|w| w.3.0 == BuildingKind::Funkmast).map(|w| *w.2).collect();
     for r in reqs.read() {
@@ -554,7 +569,7 @@ pub fn place_buildings(
         if r.kind == BuildingKind::Funkmast {
             masts.push(r.team);
         }
-        site_list.push(Site { pos: r.pos, radius: r.kind.radius(), team: r.team, wall: r.kind.is_wall(), gate: r.kind == BuildingKind::Tor });
+        site_list.push(Site { pos: r.pos, radius: r.kind.radius(), team: r.team, wall: r.kind.is_wall(), gate: r.kind == BuildingKind::Tor, reach: false });
         fx.write(FxEvent::BuildDust { pos: terrain::on_ground(r.pos), radius: r.kind.radius() });
     }
 }
@@ -567,6 +582,7 @@ pub fn rebuild(
     mut stock: ResMut<Stock>,
     kit: Res<ModelKit>,
     sites: SiteQuery,
+    pioneers: PioneerQuery,
     buildings: Query<(&Transform, &Team, &Structure, &Health), Without<Hq>>,
     walls: Query<(Entity, &Transform, &Team, &Structure)>,
     nodes: Query<&Transform, With<ResourceNode>>,
@@ -586,7 +602,7 @@ pub fn rebuild(
         }
         let kind = s.0;
         let old = t.translation;
-        let list = site_list.get_or_insert_with(|| collect_sites(&sites));
+        let list = site_list.get_or_insert_with(|| collect_sites(&sites, &pioneers));
         match r.to {
             None => {
                 let back = refund(kind);
@@ -613,7 +629,7 @@ pub fn rebuild(
                 }
                 let e = spawn_structure(&mut commands, &kit, r.team, kind, to, Some(rot.unwrap_or(t.rotation)));
                 commands.entity(e).insert((Construction { progress: RELOCATE_PROGRESS, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
-                list.push(Site { pos: to, radius: kind.radius(), team: r.team, wall: kind.is_wall(), gate: kind == BuildingKind::Tor });
+                list.push(Site { pos: to, radius: kind.radius(), team: r.team, wall: kind.is_wall(), gate: kind == BuildingKind::Tor, reach: false });
                 fx.write(FxEvent::BuildDust { pos: terrain::on_ground(to), radius: kind.radius() });
             }
         }
@@ -625,19 +641,25 @@ pub fn rebuild(
 }
 
 /// Gebäude wachsen aus dem Boden; Staub steigt auf, die Lebenspunkte füllen sich
+#[allow(clippy::too_many_arguments)]
 pub fn construct(
     mut commands: Commands,
     time: Res<Time>,
     mut rng: ResMut<Rng>,
     mut q: Query<(Entity, &mut Construction, &mut Health, &Structure, &RisePivot, &Transform, &Team)>,
-    mut pivots: Query<&mut Transform, Without<Construction>>,
+    mut pivots: Query<&mut Transform, (Without<Construction>, Without<Unit>)>,
+    pioneers: Query<(&Transform, &Team, &Unit), (Without<Construction>, Without<Building>)>,
     mut fx: MessageWriter<FxEvent>,
-    colony: Option<Res<crate::colony::Colony>>,
-    research: Option<Res<crate::research::Research>>,
+    (colony, research): (Option<Res<crate::colony::Colony>>, Option<Res<crate::research::Research>>),
 ) {
     let dt = time.delta_secs();
+    let helpers: Vec<(Team, Vec3)> = pioneers.iter().filter(|(_, _, u)| u.kind == UnitKind::Pionier).map(|(t, team, _)| (*team, t.translation)).collect();
     for (e, mut c, mut hp, s, rise, t, team) in &mut q {
-        let fast = crate::research::boost(research.as_deref(), *team, crate::research::Tech::Fertigbau);
+        let mut fast = crate::research::boost(research.as_deref(), *team, crate::research::Tech::Fertigbau);
+        // ein eigener Pionier daneben verdoppelt das Bautempo
+        if near_pioneer(&helpers, *team, t.translation, s.0.radius()) {
+            fast *= PIONEER_BOOST;
+        }
         let step = dt * crate::colony::rate(colony.as_deref(), *team) * fast / s.0.build_time();
         c.progress = (c.progress + step).min(1.0);
         hp.hp = (hp.hp + hp.max * 0.9 * step).min(hp.max);
@@ -657,6 +679,58 @@ pub fn construct(
         if c.progress >= 1.0 {
             commands.entity(e).remove::<Construction>();
             fx.write(FxEvent::BuildDust { pos: t.translation, radius: s.0.radius() });
+        }
+    }
+}
+
+/// So nah (ab dem Gebäuderand) muss ein Pionier stehen, um zu helfen oder zu reparieren
+pub const PIONEER_REACH: f32 = 6.0;
+/// Bautempo neben einem Pionier
+pub const PIONEER_BOOST: f32 = 2.0;
+/// Reparatur durch einen Pionier (Lebenspunkte je Sekunde)
+pub const PIONEER_REPAIR: f32 = 20.0;
+
+fn near_pioneer(helpers: &[(Team, Vec3)], team: Team, pos: Vec3, radius: f32) -> bool {
+    helpers.iter().any(|(t, p)| *t == team && flat(*p).distance(flat(pos)) < radius + PIONEER_REACH)
+}
+
+/// Gebäude, das gerade von einem Pionier repariert wird (für die Schweißfunken)
+#[derive(Component)]
+pub struct Repairing;
+
+/// Jeder Pionier repariert das am stärksten beschädigte fertige eigene Gebäude in seiner Nähe
+#[allow(clippy::type_complexity)]
+pub fn pioneer_repair(
+    mut commands: Commands,
+    time: Res<Time>,
+    pioneers: Query<(&Transform, &Team, &Unit), Without<Building>>,
+    mut buildings: Query<(Entity, &Transform, &Team, &Building, &mut Health, Has<Repairing>), (Without<Construction>, Without<Unit>)>,
+) {
+    let mut targets: Vec<Entity> = Vec::new();
+    for (pt, pteam, u) in &pioneers {
+        if u.kind != UnitKind::Pionier {
+            continue;
+        }
+        let best = buildings
+            .iter()
+            .filter(|(_, t, team, b, h, _)| *team == pteam && h.hp < h.max && flat(t.translation).distance(flat(pt.translation)) < b.radius + PIONEER_REACH)
+            .min_by(|a, b| (a.4.hp / a.4.max).total_cmp(&(b.4.hp / b.4.max)))
+            .map(|(e, ..)| e);
+        if let Some(e) = best {
+            targets.push(e);
+        }
+    }
+    let dt = time.delta_secs();
+    for (e, _, _, _, mut h, marked) in &mut buildings {
+        let helpers = targets.iter().filter(|t| **t == e).count();
+        if helpers > 0 {
+            h.hp = (h.hp + PIONEER_REPAIR * helpers as f32 * dt).min(h.max);
+        }
+        let busy = helpers > 0 && h.hp < h.max;
+        if busy && !marked {
+            commands.entity(e).insert(Repairing);
+        } else if !busy && marked {
+            commands.entity(e).remove::<Repairing>();
         }
     }
 }

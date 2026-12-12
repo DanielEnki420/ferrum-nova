@@ -345,7 +345,7 @@ pub fn enemy_ai(
         .intel
         .values()
         .filter_map(|s| match s.what {
-            Seen::Unit(k) if k != UnitKind::Sammler && now - s.time < 0.5 => Some((s.pos, k)),
+            Seen::Unit(k) if !k.is_worker() && now - s.time < 0.5 => Some((s.pos, k)),
             _ => None,
         })
         .collect();
@@ -369,15 +369,16 @@ pub fn enemy_ai(
     // ------------------------------------------------------------ Bestand
     let mut own = [0usize; 6];
     for o in &mine {
-        if let Some(k) = o.unit {
-            own[k.idx()] += 1;
+        // nur die Typen in `UnitKind::ALL` (die KI baut keinen Pionier)
+        if let Some(n) = o.unit.and_then(|k| own.get_mut(k.idx())) {
+            *n += 1;
         }
     }
     let mut seen = [0usize; 6];
     let mut turrets_seen = 0;
     for s in ai.intel.values() {
         match s.what {
-            Seen::Unit(k) => seen[k.idx()] += 1,
+            Seen::Unit(k) if k.idx() < seen.len() => seen[k.idx()] += 1,
             Seen::Structure(BuildingKind::Geschuetzturm | BuildingKind::Raketenturm) => turrets_seen += 1,
             _ => {}
         }
@@ -411,7 +412,7 @@ pub fn enemy_ai(
     let rockets_wanted = if now < 270.0 { 0 } else { (1 + ((now - 270.0) / 150.0) as usize).min(3) };
     let site_list: Vec<Site> = objs
         .iter()
-        .filter_map(|o| o.building.map(|b| Site { pos: o.pos, radius: b.0, team: o.team, wall: b.1.is_some_and(|k| k.is_wall()), gate: b.1 == Some(BuildingKind::Tor) }))
+        .filter_map(|o| o.building.map(|b| Site { pos: o.pos, radius: b.0, team: o.team, wall: b.1.is_some_and(|k| k.is_wall()), gate: b.1 == Some(BuildingKind::Tor), reach: false }))
         .collect();
     let threatened_node = |p: Vec3| hostiles.iter().any(|(h, _)| flat(*h).distance(flat(p)) < 18.0);
     // Ausbaufeld: auf der eigenen Kartenhälfte, weit weg von jeder Abladestelle, sicher
@@ -550,7 +551,7 @@ pub fn enemy_ai(
     }
 
     // ------------------------------------------------------------ Armee
-    let combat: Vec<&Obj> = mine.iter().copied().filter(|o| o.unit.is_some_and(|k| k != UnitKind::Sammler)).collect();
+    let combat: Vec<&Obj> = mine.iter().copied().filter(|o| o.unit.is_some_and(|k| !k.is_worker())).collect();
     let role_of = |e: Entity| roles.get(e).ok().and_then(|r| r.0.copied());
     let route = scout_route();
     let mut scout_taken = combat.iter().any(|o| role_of(o.e) == Some(AiRole::Scout));

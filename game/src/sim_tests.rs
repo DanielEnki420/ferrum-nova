@@ -192,7 +192,7 @@ fn ai_builds_its_base() {
     let mut sq = world.query::<(&Transform, &Building, &Team)>();
     let sites: Vec<(Vec3, Site)> = sq
         .iter(world)
-        .map(|(t, b, team)| (t.translation, Site { pos: t.translation, radius: b.radius, team: *team, wall: false, gate: false }))
+        .map(|(t, b, team)| (t.translation, Site { pos: t.translation, radius: b.radius, team: *team, wall: false, gate: false, reach: false }))
         .collect();
     let nodes: Vec<Vec3> = fields().map(|f| f.0).collect();
     for (kind, pos, _) in &built {
@@ -256,6 +256,7 @@ use crate::units::repair;
 fn unit(app: &mut App, team: Team, kind: UnitKind, pos: Vec3, hp_frac: f32) -> Entity {
     let (hp, speed, radius, range) = match kind {
         UnitKind::Sammler => (160.0, 7.0, 1.3, 0.0),
+        UnitKind::Pionier => (200.0, 6.5, 1.3, 0.0),
         UnitKind::Panzer => (220.0, 6.0, 1.4, 11.0),
         UnitKind::Werfer => (140.0, 4.8, 1.3, 19.0),
         UnitKind::Spaeher => (110.0, 10.0, 1.3, 12.0),
@@ -1395,4 +1396,73 @@ fn colony_balance() {
         }
     }
     set_map_scale(1.0);
+}
+
+/// Pionier: erweitert den Bauradius (nur für das eigene Team), belegt selbst keinen Platz
+#[test]
+fn pioneer_extends_build_range() {
+    use crate::construction::{can_place, Site, BUILD_RANGE};
+    let hq = Site { pos: player_hq(), radius: 4.8, team: PLAYER, wall: false, gate: false, reach: false };
+    let far = player_hq() + Vec3::new(BUILD_RANGE + 20.0, 0.0, -10.0);
+    let pioneer = |team| Site { pos: far, radius: 0.0, team, wall: false, gate: false, reach: true };
+    let kind = BuildingKind::Geschuetzturm;
+    assert!(!can_place(kind, far, PLAYER, &[hq], &[]), "ohne Pionier zu weit weg");
+    assert!(can_place(kind, far, PLAYER, &[hq, pioneer(PLAYER)], &[]), "neben dem eigenen Pionier");
+    assert!(can_place(kind, far + Vec3::X * 2.0, PLAYER, &[hq, pioneer(PLAYER)], &[]), "der Pionier selbst blockiert nicht");
+    assert!(!can_place(kind, far, PLAYER, &[hq, pioneer(ENEMY)], &[]), "fremder Pionier hilft nicht");
+}
+
+/// Pionier: Baustellen daneben wachsen doppelt so schnell, beschädigte Gebäude werden repariert
+#[test]
+fn pioneer_speeds_up_and_repairs() {
+    use crate::construction::{construct, pioneer_repair, spawn_structure, PIONEER_REPAIR};
+    use crate::world::spawn_unit;
+    let mut app = app();
+    app.add_message::<crate::audio::PlaySfx>();
+    app.add_systems(Update, (construct, pioneer_repair));
+    let a = player_hq() + Vec3::new(20.0, 0.0, -20.0);
+    let b = player_hq() + Vec3::new(-25.0, 0.0, 15.0);
+    let (site_a, site_b) = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        let sa = spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Raffinerie, a, None);
+        let sb = spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Raffinerie, b, None);
+        spawn_unit(&mut c, &kit, PLAYER, UnitKind::Pionier, a + Vec3::new(5.0, 0.0, 0.0));
+        (sa, sb)
+    });
+    app.world_mut().flush();
+    for _ in 0..30 {
+        app.update();
+    }
+    let progress = |app: &App, e| app.world().get::<Construction>(e).map_or(1.0, |c| c.progress);
+    let (pa, pb) = (progress(&app, site_a), progress(&app, site_b));
+    assert!(pa > 1.8 * pb, "mit Pionier {pa:.3}, ohne {pb:.3}");
+    // fertig bauen, dann beschädigen: der Pionier repariert
+    app.world_mut().entity_mut(site_a).remove::<Construction>();
+    let max = app.world().get::<Health>(site_a).unwrap().max;
+    app.world_mut().get_mut::<Health>(site_a).unwrap().hp = max - 100.0;
+    for _ in 0..21 {
+        app.update();
+    }
+    let hp = app.world().get::<Health>(site_a).unwrap().hp;
+    assert!(hp > max - 100.0 + PIONEER_REPAIR * 1.5, "repariert nicht: {hp} von {max}");
+    assert!(app.world().get::<crate::construction::Repairing>(site_a).is_some(), "keine Schweißfunken");
+}
+
+/// Das HQ baut Pioniere (nicht nur im Menü, auch über den Bauauftrag)
+#[test]
+fn hq_builds_a_pioneer() {
+    use crate::units::{enqueue_builds, production};
+    let mut app = app();
+    app.insert_resource(Stock([[400, 150], [400, 150]]));
+    app.init_resource::<crate::campaign::Unlocks>();
+    app.add_systems(Update, (enqueue_builds, production).chain());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    app.world_mut().write_message(BuildRequest { team: PLAYER, kind: UnitKind::Pionier });
+    for _ in 0..80 {
+        app.update();
+    }
+    let w = app.world_mut();
+    let n = w.query::<&Unit>().iter(w).filter(|u| u.kind == UnitKind::Pionier).count();
+    assert_eq!(n, 1, "kein Pionier gebaut");
+    assert_eq!(w.resource::<Stock>().0[0][0], 400 - 120);
 }

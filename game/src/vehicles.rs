@@ -954,6 +954,93 @@ pub fn build_haubitze(team: Team, meshes: &mut Assets<Mesh>) -> VehicleMeshes {
     }
 }
 
+/// Pionier: Kettenfahrzeug mit Planierschild vorn, Fahrerhaus links und einem Kran auf dem Heck
+pub fn build_pionier(team: Team, meshes: &mut Assets<Mesh>) -> VehicleMeshes {
+    let p = palette(team);
+    let len = 2.7;
+    let h = len / 2.0;
+    let mut hull = Geo::default();
+    let mut spin = Vec::new();
+    for side in [-1.0f32, 1.0] {
+        track_unit(&mut hull, &mut spin, &p, side, side * 0.72, len, 5, false);
+    }
+    tracked_hull(&mut hull, &p, len, 0.8, 1.0);
+    // Planierschild an zwei Schubarmen
+    let blade = [Vec2::new(-h - 0.5, 0.05), Vec2::new(-h - 0.62, 0.35), Vec2::new(-h - 0.55, 0.72), Vec2::new(-h - 0.42, 0.7), Vec2::new(-h - 0.4, 0.08)];
+    hull.extrude_x(&blade, -0.98, 0.98, p.paint_dark);
+    hull.cuboid(Vec3::new(0.0, 0.08, -h - 0.55), Vec3::new(1.96, 0.05, 0.12), Quat::IDENTITY, p.steel_dark);
+    for side in [-1.0f32, 1.0] {
+        hull.cuboid(Vec3::new(side * 0.62, 0.42, -h - 0.15), Vec3::new(0.1, 0.1, 0.6), Quat::from_rotation_x(-0.2), p.steel_dark);
+        hull.cyl(Vec3::new(side * 0.3, 0.62, -h - 0.05), 0.05, 0.55, Vec3::new(0.0, -0.4, -1.0).normalize(), 8, p.metal);
+    }
+    // Warnstreifen auf dem Schild (Teamfarbe und Dunkel abwechselnd)
+    for k in 0..6 {
+        let x = -0.8 + k as f32 * 0.32;
+        let c = if k % 2 == 0 { p.marking } else { p.steel_dark };
+        hull.cuboid(Vec3::new(x, 0.6, -h - 0.575), Vec3::new(0.16, 0.08, 0.02), Quat::from_rotation_x(0.25), c);
+    }
+    // Fahrerhaus links vorn
+    let cab = [Vec2::new(-h + 0.2, 0.8), Vec2::new(-h + 0.25, 1.35), Vec2::new(-h + 0.45, 1.6), Vec2::new(-h + 1.05, 1.6), Vec2::new(-h + 1.05, 0.8)];
+    hull.extrude_x(&cab, -0.62, 0.02, p.paint);
+    hull.cuboid(Vec3::new(-0.3, 1.63, -h + 0.63), Vec3::new(0.7, 0.05, 0.9), Quat::IDENTITY, p.paint_dark);
+    // Kran: Drehkranz und Sockel auf dem Heck, Ausleger schräg nach vorn oben, Seil mit Haken
+    let base = Vec3::new(0.32, 0.84, 0.55);
+    hull.cyl(base, 0.42, 0.1, Vec3::Y, 16, p.steel_dark);
+    hull.cuboid(base + Vec3::new(0.0, 0.3, 0.05), Vec3::new(0.55, 0.5, 0.7), Quat::IDENTITY, p.paint);
+    hull.cuboid(base + Vec3::new(0.0, 0.3, 0.42), Vec3::new(0.5, 0.36, 0.06), Quat::IDENTITY, p.marking);
+    let pivot = base + Vec3::new(0.0, 0.55, -0.1);
+    let tip = pivot + Vec3::new(0.0, 1.45, -1.75);
+    let boom = tip - pivot;
+    let rot = Quat::from_rotation_arc(Vec3::Z, boom.normalize());
+    hull.cuboid(pivot + boom * 0.5, Vec3::new(0.18, 0.2, boom.length()), rot, p.marking);
+    // Gitterstreben am Ausleger
+    for k in 1..6 {
+        let at = pivot + boom * (k as f32 / 6.0);
+        hull.cuboid(at + Vec3::Y * 0.12, Vec3::new(0.22, 0.03, 0.03), rot, p.steel_dark);
+    }
+    // Hydraulikzylinder vom Sockel zum Ausleger
+    let a = base + Vec3::new(0.0, 0.35, -0.35);
+    let b = pivot + boom * 0.4;
+    hull.cyl((a + b) * 0.5, 0.06, a.distance(b), (b - a).normalize(), 8, p.metal);
+    hull.cyl(tip, 0.1, 0.24, Vec3::X, 10, p.steel_dark);
+    let hook = tip - Vec3::Y * 1.0;
+    hull.cyl((tip + hook) * 0.5, 0.015, 1.0, Vec3::Y, 4, p.steel_dark);
+    hull.cuboid(hook, Vec3::new(0.16, 0.2, 0.12), Quat::IDENTITY, p.marking);
+    hull.cyl(hook - Vec3::Y * 0.16, 0.07, 0.05, Vec3::X, 8, p.steel_dark);
+    // Werkzeugkiste und Auspuff
+    hull.cuboid(Vec3::new(-0.45, 0.95, h - 0.45), Vec3::new(0.5, 0.26, 0.45), Quat::IDENTITY, p.paint_dark);
+    hull.cyl(Vec3::new(-0.05, 1.35, -h + 1.15), 0.05, 0.7, Vec3::Y, 8, p.steel_dark);
+    hull.weather(p.dust, 1.0, 0.6);
+
+    let mut glass = Geo::default();
+    glass.cuboid(Vec3::new(-0.3, 1.38, -h + 0.25), Vec3::new(0.56, 0.32, 0.02), Quat::from_rotation_x(0.3), Vec3::ONE);
+    glass.cuboid(Vec3::new(-0.63, 1.3, -h + 0.65), Vec3::new(0.02, 0.3, 0.6), Quat::IDENTITY, Vec3::ONE);
+
+    let mut glow = Geo::default();
+    glow.cuboid(Vec3::new(-0.3, 1.67, -h + 0.63), Vec3::new(0.4, 0.04, 0.06), Quat::IDENTITY, Vec3::ONE);
+    let mut lamps = Geo::default();
+    for x in [-0.55f32, -0.05] {
+        lamps.cyl(Vec3::new(x, 1.55, -h + 0.2), 0.05, 0.02, Vec3::Z, 10, HEADLIGHT);
+    }
+    tail_lights(&mut lamps, 0.44, 0.5, h - 0.015);
+    let mut beacon = Geo::default();
+    beacon.cyl(Vec3::new(-0.05, 1.72, -h + 0.85), 0.06, 0.09, Vec3::Y, 10, Vec3::ONE);
+
+    VehicleMeshes {
+        hull: finish(hull, meshes).expect("Wanne"),
+        hull_glow: finish(glow, meshes),
+        glass: finish(glass, meshes),
+        turret: None,
+        turret_glow: None,
+        wheels: finish_wheels(spin, meshes),
+        cargo: None,
+        lamps: finish(lamps, meshes),
+        beacon: finish(beacon, meshes),
+        plate: Vec3::new(0.74, 0.745, -0.8),
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

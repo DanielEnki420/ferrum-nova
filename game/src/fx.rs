@@ -1252,7 +1252,7 @@ pub fn ambient_fx(
     mut rng: ResMut<Rng>,
     flashes: Query<(), With<Flash>>,
     mut timer: Local<f32>,
-    structures: Query<(&Transform, &Structure, &Team, Option<&Construction>)>,
+    structures: Query<(&Transform, &Structure, &Team, Option<&Construction>, Has<crate::construction::Repairing>)>,
     nodes: Query<(&Transform, &ResourceNode)>,
 ) {
     *timer -= time.delta_secs();
@@ -1262,8 +1262,16 @@ pub fn ambient_fx(
     *timer = 0.1;
     let mut s = Spawner { c: &mut commands, kit: &kit, rng: &mut rng, lights: light_budget(&flashes) };
     let mut welds = 0;
-    for (t, st, team, cons) in &structures {
+    for (t, st, team, cons, repairing) in &structures {
         let sm = &models.structures[st.0.idx()][team.0 as usize];
+        // Reparatur durch einen Pionier: Schweißfunken am Gebäuderand
+        if repairing && welds < MAX_WELDS && s.rng.next_f32() < 0.35 {
+            welds += 1;
+            let a = s.rng.range(0.0, TAU);
+            let r = st.0.radius() * s.rng.range(0.75, 0.95);
+            let h = s.rng.range(0.4, sm.height.max(0.8));
+            s.weld(t.translation + Vec3::new(a.cos() * r, h, a.sin() * r));
+        }
         match cons {
             Some(c) => {
                 // Schweißen an der schon sichtbaren Höhe des wachsenden Gebäudes

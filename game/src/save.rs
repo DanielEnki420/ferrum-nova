@@ -536,6 +536,7 @@ pub fn apply_load(
         ec.insert((Transform::from_translation(ground).with_rotation(Quat::from_rotation_y(u.yaw)), Heading(u.yaw)));
         let max = match u.kind {
             UnitKind::Sammler => 160.0,
+            UnitKind::Pionier => 200.0,
             UnitKind::Panzer => 220.0,
             UnitKind::Werfer => 140.0,
             UnitKind::Spaeher => 110.0,

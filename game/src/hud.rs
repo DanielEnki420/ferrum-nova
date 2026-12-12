@@ -4,6 +4,7 @@ use crate::construction::Placing;
 use crate::units::production_rate;
 use bevy::prelude::*;
 use bevy::input::ButtonState;
+use bevy::input::keyboard::Key;
 use bevy::input::mouse::MouseButtonInput;
 use bevy::ui::RelativeCursorPosition;
 
@@ -147,6 +148,7 @@ pub fn setup_hud(mut commands: Commands) {
             build_button(BuildItem::Unit(UnitKind::ALL[3]), UNIT_KEYS[3].1),
             build_button(BuildItem::Unit(UnitKind::ALL[4]), UNIT_KEYS[4].1),
             build_button(BuildItem::Unit(UnitKind::ALL[5]), UNIT_KEYS[5].1),
+            build_button(BuildItem::Unit(UnitKind::Pionier), "Y"),
             build_button(BuildItem::Structure(BuildingKind::Geschuetzturm), "G"),
             build_button(BuildItem::Structure(BuildingKind::Raffinerie), "H"),
             build_button(BuildItem::Structure(BuildingKind::Fabrik), "J"),
@@ -259,10 +261,14 @@ pub fn build_buttons(
     }
 }
 
-pub fn build_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut outbox: ResMut<crate::net::cmd::Outbox>) {
+pub fn build_hotkeys(keys: Res<ButtonInput<KeyCode>>, chars: Res<ButtonInput<Key>>, mut outbox: ResMut<crate::net::cmd::Outbox>) {
     // Strg/Cmd+Taste gehört dem Browser bzw. den Kontrollgruppen
     if crate::input::modifiers(&keys).1 {
         return;
+    }
+    // Pionier: Taste Y nach Beschriftung (auf deutschen Tastaturen liegt sie woanders als Z)
+    if chars.just_pressed(Key::Character("y".into())) || chars.just_pressed(Key::Character("Y".into())) {
+        outbox.push(crate::net::cmd::Cmd::Produce { kind: UnitKind::Pionier });
     }
     for ((k, _), kind) in UNIT_KEYS.into_iter().zip(UnitKind::ALL) {
         if keys.just_pressed(k) {
@@ -317,7 +323,7 @@ pub fn update_hud(
     if let Ok(mut t) = texts.p1().single_mut() {
         **t = queue;
     }
-    let mut counts = [0; 6];
+    let mut counts = [0; UnitKind::SAVED.len()];
     for (team, u, sel) in &units {
         if sel && *team == crate::net::me() {
             counts[u.kind.idx()] += 1;
@@ -351,6 +357,8 @@ pub fn update_hud(
     } else if counts.iter().sum::<i32>() == 0 {
         let mode_hint = if mode.left_commands { "L: Zweitasten-Steuerung" } else { "L: Einknopf-Steuerung" };
         format!("Links: auswählen | Doppelklick: gleicher Typ | F: alle Kampfeinheiten | 1-9: Gruppe abrufen | {mode_hint}")
+    } else if counts[UnitKind::Pionier.idx()] > 0 && counts.iter().sum::<i32>() == counts[UnitKind::Pionier.idx()] {
+        "Pionier: im grünen Kreis um ihn darf gebaut werden | Baustellen daneben wachsen doppelt so schnell\nRepariert eigene Gebäude in der Nähe (hinfahren: Rechtsklick aufs Gebäude) | unbewaffnet".to_string()
     } else if mode.left_commands {
         "Klick: bewegen/angreifen | Rechtsklick: Auswahl aufheben | Shift: anhängen | Strg: Angriffsmarsch\nAlt: Patrouille | R: Stopp | T: Stellung halten | Strg+1-9: Gruppe speichern | L: Zweitasten".to_string()
     } else {

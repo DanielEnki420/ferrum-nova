@@ -227,7 +227,7 @@ pub struct VaarObs {
 impl VaarObs {
     pub fn lesson(&self, player_won: bool) -> Lesson {
         let mut mix = [0.0; 6];
-        for k in self.units.values() {
+        for k in self.units.values().filter(|k| k.idx() < 6) {
             mix[k.idx()] += 1.0;
         }
         Lesson {
@@ -256,7 +256,7 @@ pub fn observe(time: Res<Time>, ai: Res<AiState>, mut obs: ResMut<VaarObs>, outc
     obs.timer = 0.5;
     for (e, s) in &ai.intel {
         match s.what {
-            Seen::Unit(k) if k != UnitKind::Sammler => {
+            Seen::Unit(k) if !k.is_worker() => {
                 obs.units.insert(*e, k);
             }
             Seen::Structure(BuildingKind::Geschuetzturm | BuildingKind::Raketenturm) => {

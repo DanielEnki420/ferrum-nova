@@ -269,6 +269,7 @@ pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: Uni
     };
     let (hp, speed, radius, weapon) = match kind {
         UnitKind::Sammler => (160.0, 7.0, 1.3, None),
+        UnitKind::Pionier => (200.0, 6.5, 1.3, None),
         UnitKind::Panzer => (220.0, 6.0, 1.4, Some(gun(11.0, 18.0, 1.1, 38.0))),
         UnitKind::Werfer => (140.0, 4.8, 1.3, Some(Weapon { rocket: true, ..gun(19.0, 34.0, 2.4, 20.0) })),
         UnitKind::Spaeher => (110.0, 10.0, 1.3, Some(gun(12.0, 6.0, 0.3, 60.0))),

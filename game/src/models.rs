@@ -22,7 +22,7 @@ pub struct ModelKit {
     pub plasma_core: Handle<StandardMaterial>,
     pub plasma_crystal: Handle<StandardMaterial>,
     /// Detailmodelle je Typ (Sammler, Panzer, Werfer) und Team
-    pub vehicles: [[VehicleMeshes; 2]; 6],
+    pub vehicles: [[VehicleMeshes; 2]; 7],
     /// Aliens (Schwärmer, Speier, Koloss) und ihre Stoffe: feuchte Haut, Leuchtdrüsen, Säure
     pub aliens: [crate::aliens::AlienMeshes; 3],
     /// Alien-Nest: Hügel und leuchtende Poren
@@ -113,6 +113,7 @@ impl ModelKit {
                 [vehicles::build_spaeher(PLAYER, meshes), vehicles::build_spaeher(ENEMY, meshes)],
                 [vehicles::build_bollwerk(PLAYER, meshes), vehicles::build_bollwerk(ENEMY, meshes)],
                 [vehicles::build_haubitze(PLAYER, meshes), vehicles::build_haubitze(ENEMY, meshes)],
+                [vehicles::build_pionier(PLAYER, meshes), vehicles::build_pionier(ENEMY, meshes)],
             ],
             aliens: crate::aliens::build_all(meshes),
             nest: crate::aliens::build_nest(meshes),
