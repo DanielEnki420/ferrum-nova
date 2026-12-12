@@ -136,6 +136,7 @@ pub fn needs(kind: BuildingKind) -> Needs {
         BuildingKind::Solarfeld => n(0.0, 6.0, 0.0, 0.0),
         BuildingKind::Gewaechshaus => n(0.0, 0.0, 3.0, 3.0),
         BuildingKind::Funkmast => n(0.0, 0.0, 40.0, 4.0),
+        BuildingKind::Labor => n(0.0, 0.0, 4.0, 3.0),
         BuildingKind::Raffinerie => n(0.0, 0.0, 4.0, 3.0),
         BuildingKind::Fabrik => n(0.0, 0.0, 6.0, 5.0),
         BuildingKind::Geschuetzturm => n(0.0, 0.0, 2.0, 1.0),
@@ -158,7 +159,13 @@ pub struct Balance {
 }
 
 /// Kolonie-Werte aus den fertigen Gebäuden, der Zahl der Kolonisten und der Dunkelheit (0..1)
+#[cfg(test)]
 pub fn balance(kinds: &[BuildingKind], colonists: f32, shade: f32) -> Balance {
+    balance_boosted(kinds, colonists, shade, 1.0, 1.0)
+}
+
+/// Wie `balance`, mit Faktoren aus der Forschung für Solarstrom und Gewächshäuser (research.rs)
+pub fn balance_boosted(kinds: &[BuildingKind], colonists: f32, shade: f32, solar: f32, farm: f32) -> Balance {
     let all: Vec<Needs> = kinds.iter().map(|k| needs(*k)).collect();
     let housing = HQ_HOUSING + all.iter().map(|n| n.housing).sum::<f32>();
     let workers: f32 = all.iter().map(|n| n.workers).sum();
@@ -168,7 +175,7 @@ pub fn balance(kinds: &[BuildingKind], colonists: f32, shade: f32) -> Balance {
             .iter()
             .map(|k| match k {
                 BuildingKind::Kraftwerk => needs(*k).output * staffed,
-                BuildingKind::Solarfeld => needs(*k).output * (1.0 - shade),
+                BuildingKind::Solarfeld => needs(*k).output * solar * (1.0 - shade),
                 _ => 0.0,
             })
             .sum::<f32>();
@@ -176,7 +183,7 @@ pub fn balance(kinds: &[BuildingKind], colonists: f32, shade: f32) -> Balance {
     let powered = if demand > 0.0 { (supply / demand).min(1.0) } else { 1.0 };
     // Gewächshäuser liefern nur mit Arbeitern und Energie voll
     let greenhouses = kinds.iter().filter(|k| **k == BuildingKind::Gewaechshaus).count() as f32;
-    let food = HQ_FOOD + greenhouses * GREENHOUSE_FOOD * staffed * powered;
+    let food = HQ_FOOD + greenhouses * GREENHOUSE_FOOD * farm * staffed * powered;
     // + 0.0: eine leere Summe ist in Rust -0.0, das stünde sonst als "-0" in der Anzeige
     Balance { housing, workers: workers + 0.0, supply, demand: demand + 0.0, food, efficiency: efficiency(staffed, powered), powered }
 }
@@ -220,7 +227,7 @@ pub fn setup_colony(mut commands: Commands, cfg: Res<MatchConfig>, mut eclipse: 
     if active {
         eclipse.clock = halkyon::FIRST - BUILD_TIME;
         let own = &mut unlocks.buildings[PLAYER.0 as usize];
-        own.extend([BuildingKind::Wohnmodul, BuildingKind::Kraftwerk, BuildingKind::Solarfeld, BuildingKind::Gewaechshaus, BuildingKind::Funkmast]);
+        own.extend([BuildingKind::Wohnmodul, BuildingKind::Kraftwerk, BuildingKind::Solarfeld, BuildingKind::Gewaechshaus, BuildingKind::Funkmast, BuildingKind::Labor]);
     }
 }
 
@@ -233,8 +240,11 @@ pub fn colony_tick(
     mut outcome: ResMut<Outcome>,
     structures: Query<(&Team, &Structure, Has<Construction>)>,
     unlocks: Option<ResMut<crate::campaign::Unlocks>>,
+    research: Option<Res<crate::research::Research>>,
 ) {
     let Some(mut c) = colony.filter(|c| c.active) else { return };
+    use crate::research::{Tech, boost};
+    let r = research.as_deref();
     if *outcome != Outcome::Running {
         return;
     }
@@ -245,7 +255,7 @@ pub fn colony_tick(
     let dt = std::mem::take(&mut c.tick);
     let own = || structures.iter().filter(|(t, _, _)| **t == PLAYER);
     let kinds: Vec<BuildingKind> = own().filter(|(_, _, building)| !building).map(|(_, s, _)| s.0).collect();
-    let b = balance(&kinds, c.colonists, eclipse.shade);
+    let b = balance_boosted(&kinds, c.colonists, eclipse.shade, boost(r, PLAYER, Tech::Solarzellen), boost(r, PLAYER, Tech::Hydroponik));
     c.mast = match own().find(|(_, s, _)| s.0 == BuildingKind::Funkmast) {
         None => Mast::None,
         Some((_, _, true)) => Mast::Building,
@@ -253,7 +263,7 @@ pub fn colony_tick(
     };
     // Funkspruch: nur ein fertiger Mast sendet, bei Energiemangel langsamer; fällt er, von vorn
     if c.mast == Mast::Ready {
-        c.transmit = (c.transmit + dt / TRANSMIT_TIME * b.powered).min(1.0);
+        c.transmit = (c.transmit + dt / TRANSMIT_TIME * b.powered * boost(r, PLAYER, Tech::Funkverstaerker)).min(1.0);
     } else {
         c.transmit = 0.0;
     }

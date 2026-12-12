@@ -23,13 +23,15 @@ use crate::construction::{spawn_finished_structure, spawn_structure};
 use crate::frame::{Difficulty, MapSize, MatchConfig, Stats};
 use crate::halkyon::{self, Eclipse};
 use crate::models::ModelKit;
+use crate::research::{Research, Tech};
 
 const MAGIC: &[u8; 4] = b"FNK1";
-const VERSION: u8 = 1;
+/// 2: mit Forschung (research.rs); Stände der Version 1 bleiben lesbar
+const VERSION: u8 = 2;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
-const BUILDINGS: [BuildingKind; 11] = [
+const BUILDINGS: [BuildingKind; 12] = [
     BuildingKind::Raffinerie,
     BuildingKind::Fabrik,
     BuildingKind::Geschuetzturm,
@@ -41,6 +43,7 @@ const BUILDINGS: [BuildingKind; 11] = [
     BuildingKind::Solarfeld,
     BuildingKind::Gewaechshaus,
     BuildingKind::Funkmast,
+    BuildingKind::Labor,
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +103,9 @@ pub struct SaveData {
     pub hqs: Vec<SavedHq>,
     pub structures: Vec<SavedStructure>,
     pub units: Vec<SavedUnit>,
+    /// Forschung: erledigt und laufend
+    pub research_done: Vec<Tech>,
+    pub research_current: Option<(Tech, f32)>,
 }
 
 impl SaveData {
@@ -241,6 +247,18 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
         w.u32(u.cargo);
         w.u8(u.plasma as u8);
     }
+    w.u32(d.research_done.len() as u32);
+    for t in &d.research_done {
+        w.u8(t.idx());
+    }
+    match d.research_current {
+        Some((t, p)) => {
+            w.u8(1);
+            w.u8(t.idx());
+            w.f32(p);
+        }
+        None => w.u8(0),
+    }
     let sum = checksum(&w.0);
     w.u32(sum);
     w.0
@@ -253,7 +271,8 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
         return None;
     }
     let mut r = R { b: body, i: 4 };
-    if r.u8()? != VERSION {
+    let version = r.u8()?;
+    if !(1..=VERSION).contains(&version) {
         return None;
     }
     let mut d = SaveData {
@@ -306,6 +325,15 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
             cargo: r.u32()?,
             plasma: r.u8()? != 0,
         });
+    }
+    if version >= 2 {
+        let tech = |r: &mut R| Tech::ALL.get(r.u8()? as usize).copied();
+        for _ in 0..r.count()? {
+            d.research_done.push(tech(&mut r)?);
+        }
+        if r.u8()? == 1 {
+            d.research_current = Some((tech(&mut r)?, r.f32()?.clamp(0.0, 1.0)));
+        }
     }
     // ohne eigenes HQ ist der Stand unbrauchbar
     (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
@@ -439,6 +467,7 @@ pub fn apply_load(
     mut stats: ResMut<Stats>,
     mut ai: ResMut<AiState>,
     mut eclipse: ResMut<Eclipse>,
+    research: Option<ResMut<Research>>,
 ) {
     let Some(p) = pending else { return };
     let d = &p.0;
@@ -504,6 +533,9 @@ pub fn apply_load(
     ai.scout_leg = d.scout_leg as usize;
     eclipse.clock = d.clock;
     eclipse.shade = halkyon::shade_at(d.clock);
+    if let Some(mut r) = research {
+        *r = Research { done: d.research_done.clone(), current: d.research_current };
+    }
 }
 
 type SaveQueries<'w, 's> = (
@@ -537,7 +569,7 @@ pub fn setup_save_ui(
 
 /// Hält den aktuellen Zustand fest
 #[allow(clippy::too_many_arguments)]
-fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, c: &Colony, ai: &AiState, q: &SaveQueries) -> SaveData {
+fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, c: &Colony, ai: &AiState, q: &SaveQueries, research: Option<&Research>) -> SaveData {
     let alive = |h: &Health| h.hp > 0.0;
     SaveData {
         size: cfg.map_size(),
@@ -584,6 +616,8 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
                 plasma: harv.is_some_and(|h| h.cargo_kind == ResKind::Plasma),
             })
             .collect(),
+        research_done: research.map(|r| r.done.clone()).unwrap_or_default(),
+        research_current: research.and_then(|r| r.current),
     }
 }
 
@@ -597,6 +631,7 @@ pub fn save_game(
     colony: Option<Res<Colony>>,
     (eclipse, ai, outcome, stock, stats): (Res<Eclipse>, Res<AiState>, Res<Outcome>, Res<Stock>, Res<Stats>),
     q: SaveQueries,
+    research: Option<Res<Research>>,
     mut status: Query<&mut Text, With<SaveStatus>>,
     mut last_auto: Local<Option<u32>>,
     mut won: Local<bool>,
@@ -627,7 +662,7 @@ pub fn save_game(
     let msg = if !ok {
         "Speichern geht nur zwischen den Wellen.".to_string()
     } else {
-        match store(&snapshot(&cfg, &eclipse, &stock, &stats, &c, &ai, &q)) {
+        match store(&snapshot(&cfg, &eclipse, &stock, &stats, &c, &ai, &q, research.as_deref())) {
             Ok(()) => {
                 *last_auto = Some(done);
                 format!("Gespeichert ({} von {} Wellen überstanden).{}", done.min(c.goal), c.goal, if auto { " Automatisch nach der Finsternis." } else { "" })
@@ -688,6 +723,8 @@ mod tests {
                 .iter()
                 .map(|k| SavedUnit { team: PLAYER, kind: *k, pos: Vec3::new(1.0, 2.0, 3.0), yaw: 0.7, hp: 80.0, cargo: 12, plasma: true })
                 .collect(),
+            research_done: vec![Tech::Solarzellen, Tech::Funkverstaerker],
+            research_current: Some((Tech::Fertigbau, 0.5)),
         }
     }
 
@@ -704,6 +741,25 @@ mod tests {
             d
         };
         assert_eq!(strip(back), strip(d));
+    }
+
+    #[test]
+    fn version_1_saves_still_load_without_research() {
+        // Version 1 = Stand ohne Forschungsteil: so schreiben, wie die alte Fassung es tat
+        let mut d = sample();
+        d.research_done.clear();
+        d.research_current = None;
+        let mut b = encode(&d);
+        b.truncate(b.len() - 4 - 5); // Prüfsumme und leeren Forschungsteil (4 + 1 Byte) weg
+        b[4] = 1;
+        let sum = checksum(&b);
+        b.extend_from_slice(&sum.to_le_bytes());
+        // Drehungen werden beim Lesen normiert: ohne sie vergleichen
+        let strip = |mut d: SaveData| {
+            d.structures.iter_mut().for_each(|s| s.rot = Quat::IDENTITY);
+            d
+        };
+        assert_eq!(decode(&b).map(strip), Some(strip(d)));
     }
 
     #[test]

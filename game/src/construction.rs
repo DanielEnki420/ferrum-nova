@@ -177,7 +177,7 @@ fn structure(c: &mut Commands, kit: &ModelKit, team: Team, kind: BuildingKind, p
         BuildingKind::Raffinerie => {
             c.entity(root).insert(Depot);
         }
-        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld | BuildingKind::Gewaechshaus | BuildingKind::Funkmast => {}
+        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld | BuildingKind::Gewaechshaus | BuildingKind::Funkmast | BuildingKind::Labor => {}
         BuildingKind::Raketenturm => {
             c.entity(root).insert(Weapon { range: 24.0, damage: 30.0, cooldown: 2.2, timer: 0.0, projectile_speed: 22.0, rocket: true, splash: 2.5, arc: 0.0 });
         }
@@ -326,6 +326,8 @@ pub fn placement_input(
         (KeyCode::Slash, BuildingKind::Gewaechshaus),
         // auf deutschen Tastaturen die Taste "Ö"
         (KeyCode::Semicolon, BuildingKind::Funkmast),
+        // auf deutschen Tastaturen die Taste "Ä"
+        (KeyCode::Quote, BuildingKind::Labor),
     ] {
         if keys.just_pressed(key) {
             placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };
@@ -631,10 +633,12 @@ pub fn construct(
     mut pivots: Query<&mut Transform, Without<Construction>>,
     mut fx: MessageWriter<FxEvent>,
     colony: Option<Res<crate::colony::Colony>>,
+    research: Option<Res<crate::research::Research>>,
 ) {
     let dt = time.delta_secs();
     for (e, mut c, mut hp, s, rise, t, team) in &mut q {
-        let step = dt * crate::colony::rate(colony.as_deref(), *team) / s.0.build_time();
+        let fast = crate::research::boost(research.as_deref(), *team, crate::research::Tech::Fertigbau);
+        let step = dt * crate::colony::rate(colony.as_deref(), *team) * fast / s.0.build_time();
         c.progress = (c.progress + step).min(1.0);
         hp.hp = (hp.hp + hp.max * 0.9 * step).min(hp.max);
         let k = c.progress;

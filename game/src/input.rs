@@ -332,9 +332,13 @@ pub fn pick(
     best.map(|(e, _)| e)
 }
 
-/// Liegt der Cursor über HUD-Leisten oder der Minikarte?
+/// Cursor über einem schwebenden Fenster (Forschung, research.rs); wird dort jedes Bild gesetzt
+pub static OVER_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Liegt der Cursor über HUD-Leisten, der Minikarte oder einem schwebenden Fenster?
 pub fn over_ui(win: &Window, c: Vec2, scale: f32) -> bool {
-    c.y < TOP_BAR_H * scale || c.y > win.height() - BOTTOM_PANEL_H * scale || minimap_rect(win, scale).contains(c)
+    OVER_PANEL.load(std::sync::atomic::Ordering::Relaxed)
+        || c.y < TOP_BAR_H * scale || c.y > win.height() - BOTTOM_PANEL_H * scale || minimap_rect(win, scale).contains(c)
 }
 
 /// Shift, Strg (bzw. Cmd), Alt – auch wenn sie im selben Frame schon wieder losgelassen wurden

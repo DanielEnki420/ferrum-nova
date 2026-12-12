@@ -1197,3 +1197,53 @@ pub fn build_radio_mast(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
         vents: Vec::new(),
     }
 }
+
+/// Labor: flacher Forschungsbau mit Glaskuppel, Messmast und Probencontainer
+pub fn build_lab(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let mut glass = Geo::default();
+    let top = 0.35;
+    foundation(&mut g, 5.8, 0.65, top);
+    // Hauptbau mit abgeschrägten Ecken, Dachkante
+    g.extrude_y(&chamfered(4.4, 3.4, 0.5), top, top + 1.6, 1.0, 0.0, p.paint);
+    g.extrude_y(&chamfered(4.6, 3.6, 0.55), top + 1.6, top + 1.75, 1.0, 0.0, p.paint_dark);
+    // Fensterband ringsum (leuchtet)
+    for (pos, size) in [
+        (Vec3::new(0.0, top + 1.05, 1.71), Vec3::new(3.0, 0.32, 0.02)),
+        (Vec3::new(0.0, top + 1.05, -1.71), Vec3::new(3.0, 0.32, 0.02)),
+        (Vec3::new(2.21, top + 1.05, 0.0), Vec3::new(0.02, 0.32, 2.0)),
+    ] {
+        glow.cuboid(pos, size, Quat::IDENTITY, Vec3::ONE);
+    }
+    // Glaskuppel mit Stahlring und Teleskop darunter
+    let dome = Vec3::new(-0.6, top + 1.75, 0.0);
+    g.cyl(dome + Vec3::Y * 0.08, 1.15, 0.16, Vec3::Y, 20, p.metal);
+    glass.mesh(Sphere::new(1.05).mesh().uv(20, 10), Transform::from_translation(dome + Vec3::Y * 0.1).with_scale(Vec3::new(1.0, 0.75, 1.0)), Vec3::ONE);
+    g.cyl(dome + Vec3::new(0.0, 0.55, 0.0), 0.12, 0.9, Vec3::new(0.4, 1.0, 0.2).normalize(), 10, p.steel_dark);
+    // Messmast mit Wetterstation
+    let mast = Vec3::new(1.5, top + 1.75, -1.1);
+    g.cyl(mast + Vec3::Y * 1.2, 0.05, 2.4, Vec3::Y, 6, p.metal);
+    for k in 0..3 {
+        let a = k as f32 * 2.094;
+        g.cyl(mast + Vec3::new(a.cos() * 0.25, 2.2, a.sin() * 0.25), 0.03, 0.5, Vec3::new(a.cos(), 0.0, a.sin()), 4, p.metal);
+    }
+    glow.mesh(Sphere::new(0.08).mesh().ico(1).expect("Kugel"), Transform::from_translation(mast + Vec3::Y * 2.5), Vec3::ONE);
+    // Probencontainer mit Kennstreifen, Tür
+    g.cuboid(Vec3::new(1.4, top + 0.5, 2.25), Vec3::new(1.4, 1.0, 1.0), Quat::IDENTITY, p.paint_dark);
+    g.cuboid(Vec3::new(1.4, top + 0.85, 2.76), Vec3::new(1.3, 0.1, 0.02), Quat::IDENTITY, p.marking);
+    g.cuboid(Vec3::new(-1.2, top + 0.6, 1.72), Vec3::new(0.7, 1.15, 0.04), Quat::IDENTITY, p.steel_dark);
+    g.weather(p.dust, 0.8, 0.35);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Labor")),
+        glow: meshes.add(glow.build().expect("Labor-Licht")),
+        glass: Some(meshes.add(glass.build().expect("Labor-Glas"))),
+        lamps: None,
+        head: None,
+        spin: None,
+        door: None,
+        height: 3.4,
+        vents: Vec::new(),
+    }
+}

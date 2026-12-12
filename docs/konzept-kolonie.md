@@ -84,7 +84,8 @@ Anfang ist VAAR deutlich günstiger.
 6. **Größere Karte:** erledigt über die Kartengrößen Klein (140 m), Mittel (210 m) und Groß
    (280 m). Die Kolonie spielt ohne eigene Wahl auf Mittel. Groß mit 150 Gebäuden und 130
    Einheiten aus einem Spielstand läuft im Browser.
-7. **Später:** Labor mit Forschungsbaum, Zufriedenheit, eigene Alien-Fraktion.
+7. **Später:** Labor mit Forschungsbaum (erledigt, `game/src/research.rs`: sechs Vorhaben,
+   zwei davon mit Voraussetzung), Zufriedenheit, eigene Alien-Fraktion.
 
 Nach Schritt 1 und nach Schritt 3 jeweils selbst spielen und die Balance prüfen, bevor es
 weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `sim_tests.rs`.

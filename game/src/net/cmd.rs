@@ -53,7 +53,7 @@ const UNIT_KINDS: [UnitKind; 6] = [
     UnitKind::Bollwerk,
     UnitKind::Haubitze,
 ];
-const BUILDING_KINDS: [BuildingKind; 11] = [
+const BUILDING_KINDS: [BuildingKind; 12] = [
     BuildingKind::Geschuetzturm,
     BuildingKind::Raffinerie,
     BuildingKind::Fabrik,
@@ -65,6 +65,7 @@ const BUILDING_KINDS: [BuildingKind; 11] = [
     BuildingKind::Solarfeld,
     BuildingKind::Gewaechshaus,
     BuildingKind::Funkmast,
+    BuildingKind::Labor,
 ];
 
 #[derive(Default)]

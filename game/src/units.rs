@@ -143,7 +143,7 @@ pub fn combat(
     kit: Res<ModelKit>,
     mut fx: MessageWriter<FxEvent>,
     mut q: Query<(Entity, &mut Weapon, &AttackTarget, &Team, &Transform, Option<&Unit>, Option<&mut Motion>, Option<&Structure>), Without<Construction>>,
-    (cfg, rules, colony): (Option<Res<crate::frame::MatchConfig>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::colony::Colony>>),
+    (cfg, rules, colony, research): (Option<Res<crate::frame::MatchConfig>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::colony::Colony>>, Option<Res<crate::research::Research>>),
 ) {
     let dt = time.delta_secs();
     // Schwierigkeit: Waffen der Gegner-KI treffen schwächer oder voll (nicht im Duell)
@@ -199,7 +199,14 @@ pub fn combat(
             NotShadowCaster,
             Projectile {
                 target: target.0,
-                damage: if *team == ENEMY { w.damage * ai_damage } else { w.damage },
+                damage: if *team == ENEMY {
+                    w.damage * ai_damage
+                } else if structure.is_some() {
+                    // Forschung „Zielsysteme": Türme der Kolonie treffen härter
+                    w.damage * crate::research::boost(research.as_deref(), *team, crate::research::Tech::Zielsysteme)
+                } else {
+                    w.damage
+                },
                 speed: w.projectile_speed,
                 rocket: w.rocket,
                 smoke_timer: 0.0,
@@ -416,6 +423,7 @@ pub fn harvest(
     depots: Query<(&Transform, &Team, &Building), (With<Depot>, Without<Construction>)>,
     (cfg, mut stats, rules): (Option<Res<crate::frame::MatchConfig>>, Option<ResMut<crate::frame::Stats>>, Option<Res<crate::sim::SimRules>>),
     ids: Query<(Entity, Option<&NetId>), With<Harvester>>,
+    research: Option<Res<crate::research::Research>>,
 ) {
     let dt = time.delta_secs();
     // Schwierigkeit: die Gegner-KI bekommt mehr oder weniger je Ladung
@@ -493,7 +501,9 @@ pub fn harvest(
                     continue;
                 };
                 if let Ok((_, _, mut n)) = nodes.get_mut(ne) {
-                    let take = HARVEST_LOAD.min(n.amount);
+                    // Forschung „Große Laderäume"
+                    let load = (HARVEST_LOAD as f32 * crate::research::boost(research.as_deref(), *team, crate::research::Tech::Laderaum)) as u32;
+                    let take = load.min(n.amount);
                     n.amount -= take;
                     h.cargo = take;
                     h.cargo_kind = n.kind;

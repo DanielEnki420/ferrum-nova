@@ -123,6 +123,7 @@ pub fn add_sim(app: &mut App) {
                 campaign::mission_tick.run_if(solo),
                 crate::colony::check_colony.run_if(solo),
                 crate::colony::colony_tick.run_if(solo),
+                crate::research::research_tick.run_if(solo),
                 orders::tick_alerts,
                 record_hash,
             )
