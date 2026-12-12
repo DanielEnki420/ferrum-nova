@@ -81,7 +81,9 @@ Anfang ist VAAR deutlich günstiger.
 3. **Versorgung und Wachstum:** Gewächshaus, Wachstum und Abwanderung.
 4. **Ziel und Ende:** Funkmast als Siegziel, Wellenzähler, Endbildschirm mit Statistik.
 5. **Speichern und Laden** (localStorage, `game/src/save.rs`).
-6. **Größere Karte**, wenn die ersten Schritte gut spielbar sind.
+6. **Größere Karte:** erledigt über die Kartengrößen Klein (140 m), Mittel (210 m) und Groß
+   (280 m). Die Kolonie spielt ohne eigene Wahl auf Mittel. Groß mit 150 Gebäuden und 130
+   Einheiten aus einem Spielstand läuft im Browser.
 7. **Später:** Labor mit Forschungsbaum, Zufriedenheit, eigene Alien-Fraktion.
 
 Nach Schritt 1 und nach Schritt 3 jeweils selbst spielen und die Balance prüfen, bevor es
@@ -91,4 +93,4 @@ weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `si
 
 - Soll VAAR im Kolonie-Modus der Gegner sein, oder eine neue Alien-Fraktion?
 - Siegziel: Wellen überstehen, Funkmast, oder beides als Wahl?
-- Größere Karte gleich zu Beginn oder erst später?
+- ~~Größere Karte gleich zu Beginn oder erst später?~~ Mittel als Standard der Kolonie.

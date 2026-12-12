@@ -126,18 +126,29 @@ pub struct MatchConfig {
     pub size: MapSize,
     /// Kolonie: gespeicherten Stand laden (save.rs), `?laden=1`
     pub laden: bool,
+    /// Kartengröße ausdrücklich gewählt (Knopf oder `karte=` in der Adresse); sonst spielt die
+    /// Kolonie auf der mittleren Karte
+    pub size_set: bool,
 }
 
 impl MatchConfig {
     /// Kartengröße dieser Partie: Kampagne und Duell spielen immer auf der kleinen Karte
     /// (feste Missionskarten, beide Duell-Rechner müssen dieselbe Welt bauen)
     pub fn map_scale(&self) -> f32 {
-        if self.mission > 0 || self.duell.is_some() { 1.0 } else { self.size.scale() }
+        if self.mission > 0 || self.duell.is_some() { 1.0 } else { self.map_size().scale() }
+    }
+
+    /// Kartengröße, mit der die Partie läuft: die Kolonie braucht Platz und nimmt ohne eigene
+    /// Wahl die mittlere Karte (210 m, Konzept Schritt 6)
+    pub fn map_size(&self) -> MapSize {
+        if self.kolonie && !self.size_set { MapSize::Mittel } else { self.size }
     }
 
     fn query(&self) -> String {
         let mut q = format!("?d={}", self.difficulty.code());
-        if self.size != MapSize::Klein {
+        // nur die eigene Wahl in die Adresse, damit die mittlere Kolonie-Karte nicht ins Gefecht
+        // nach „Hauptmenü" mitwandert
+        if self.size_set || self.size != MapSize::Klein {
             q += &format!("&karte={}", self.size.code());
         }
         if self.mission > 0 {
@@ -178,6 +189,7 @@ impl MatchConfig {
                 "karte" => {
                     if let Some(s) = MapSize::ALL.into_iter().find(|s| s.code() == v) {
                         cfg.size = s;
+                        cfg.size_set = true;
                     }
                 }
                 "duell" => room = Some(v.to_string()),
@@ -618,7 +630,7 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
                 ],
             ),
             (text(cfg.difficulty.hint(), 13.0, DIM), DiffHint, Node { margin: UiRect::bottom(px(10)), ..default() }),
-            text("Kartengröße (Gefecht und Kolonie)", 14.0, DIM),
+            text("Kartengröße (ohne Wahl: Gefecht Klein, Kolonie Mittel)", 14.0, DIM),
             (
                 Node { flex_direction: FlexDirection::Row, margin: UiRect::bottom(px(16)), ..default() },
                 children![
@@ -840,7 +852,7 @@ pub fn frame_buttons(
             action = Some(*b);
         }
         let on = matches!(b, FrameButton::Diff(d) if *d == cfg.difficulty)
-            || matches!(b, FrameButton::Size(s) if *s == cfg.size)
+            || matches!(b, FrameButton::Size(s) if *s == cfg.size && cfg.size_set)
             || (*b == FrameButton::Help && help.0)
             || (*b == FrameButton::Sound && prefs.sfx)
             || (*b == FrameButton::Music && prefs.music)
@@ -860,7 +872,10 @@ pub fn frame_buttons(
                 begin(&c, &mut ai, &mut phase);
             }
         }
-        FrameButton::Size(s) => cfg.size = s,
+        FrameButton::Size(s) => {
+            cfg.size = s;
+            cfg.size_set = true;
+        }
         FrameButton::Diff(d) => {
             cfg.difficulty = d;
             if let Ok(mut t) = hint.single_mut() {
@@ -1183,7 +1198,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false, size_set: false };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));
@@ -1198,6 +1213,13 @@ mod tests {
         assert_eq!(colony.query(), "?d=normal&auto=1&kolonie=1");
         assert!(MatchConfig::parse(colony.query().trim_start_matches('?').split('&')).kolonie);
         assert!(!MatchConfig::parse("duell=abc&k=def&kolonie=1".split('&')).kolonie);
+        // Kolonie ohne eigene Wahl: mittlere Karte; ausdrücklich Klein bleibt Klein
+        let parsed = MatchConfig::parse(colony.query().trim_start_matches('?').split('&'));
+        assert_eq!((parsed.map_size(), parsed.map_scale()), (MapSize::Mittel, 1.5));
+        assert_eq!(MatchConfig { kolonie: false, ..parsed }.map_size(), MapSize::Klein, "Gefecht bleibt klein");
+        let small = MatchConfig::parse("kolonie=1&karte=klein".split('&'));
+        assert_eq!(small.map_size(), MapSize::Klein);
+        assert!(small.query().contains("karte=klein"));
         // Kartengröße: gilt im Gefecht, Kampagne und Duell bleiben klein
         let big = MatchConfig::parse("d=normal&karte=gross".split('&'));
         assert_eq!((big.size, big.map_scale()), (MapSize::Gross, 2.0));

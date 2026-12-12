@@ -393,7 +393,7 @@ pub fn delete() {
 
 /// Adresse zum Fortsetzen: Größe und Schwierigkeit kommen aus dem Stand
 pub fn continue_config(d: &SaveData) -> MatchConfig {
-    MatchConfig { difficulty: d.difficulty, size: d.size, autostart: true, kolonie: true, laden: true, mission: 0, duell: None }
+    MatchConfig { difficulty: d.difficulty, size: d.size, size_set: true, autostart: true, kolonie: true, laden: true, mission: 0, duell: None }
 }
 
 // ---------------------------------------------------------------- Spiel
@@ -540,7 +540,7 @@ pub fn setup_save_ui(
 fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, c: &Colony, ai: &AiState, q: &SaveQueries) -> SaveData {
     let alive = |h: &Health| h.hp > 0.0;
     SaveData {
-        size: cfg.size,
+        size: cfg.map_size(),
         difficulty: cfg.difficulty,
         clock: eclipse.clock,
         stock: stock.0,
