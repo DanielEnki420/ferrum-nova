@@ -479,14 +479,10 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Neuer Modus „Kolonie“: Baue eine Siedlung auf und überstehe zehn Wellen.",
-    "Kolonisten, Wohnraum, Energie, Versorgung und Zufriedenheit.",
-    "Funkmast: Ein Funkspruch zur Erde ist der zweite Weg zum Sieg.",
-    "Labor mit sechs Forschungsvorhaben.",
-    "Neuer Gegner: die Aliens mit Schwärmer, Speier, Koloss und Nestern.",
-    "Kartengröße wählbar: Klein, Mittel, Groß.",
-    "Kolonie speichern und später fortsetzen.",
-    "Einheiten jagen Gegner nicht mehr quer über die Karte.",
+    "Pionier (Taste Y): Bauen weit weg von der Basis, Baustellen wachsen doppelt so schnell, er repariert Gebäude.",
+    "Radar (Taste Ü): deckt 55 m Nebel auf und zeigt anrückende Gegner früh.",
+    "Neues Alien: Der Graber gräbt sich unter Mauern hindurch, nur das Radar ortet ihn.",
+    "Aliens: Wellenstärke passt sich dem Schwierigkeitsgrad an, Nester wachsen langsamer.",
 ];
 #[derive(Component)]
 pub struct DiffHint;

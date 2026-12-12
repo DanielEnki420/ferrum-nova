@@ -2,16 +2,18 @@
 
 [![Ferrum Nova im Browser: eigene Basis mit HQ, Panzern und Sammler zwischen Ferrit-Kristallen und einer Plasma-Quelle](docs/screenshot.jpg)](https://danielenki420.github.io/ferrum-nova/)
 
-**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.3 · [MIT-Lizenz](LICENSE)
+**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.4 · [MIT-Lizenz](LICENSE)
 
 Ein eigenes Echtzeitstrategie-Spiel in **Rust + Bevy 0.20**. Es läuft als WebAssembly im Browser und ist in eine **Astro**-Website eingebettet. Aus demselben Code lässt sich auch eine Desktop-Version bauen.
 
 **Eine Hommage an Thandor.** Ferrum Nova ist eine Verbeugung vor *Thandor – Die Invasion*, dem Echtzeitstrategie-Spiel des Hannoveraner Studios Innonics aus dem Jahr 2000 (Vertrieb: JoWooD). Von dort stammt die Lust auf schwere Fahrzeuge, Basisbau und Gefechte auf einer fremden Welt. Ferrum Nova ist aber kein Nachbau: Welt, Geschichte, Einheiten, Grafik und Klänge sind eigenständig entstanden. Name und Inhalte von Thandor gehören ihren Rechteinhabern.
 
-## Jetzt spielen (Version 0.3)
+## Jetzt spielen (Version 0.4)
 
 - **Im Browser gegen VAAR:** https://danielenki420.github.io/ferrum-nova/. Läuft direkt, ohne Installation und Anmeldung. Am besten in einem aktuellen Chrome, Edge oder Firefox am Desktop. In Safari schaltet sich ein Speichersparmodus ein (3D-Bild in einfacher Auflösung), weil Safari die Seite sonst bei großen Gefechten neu lädt.
 - **Duell 1 gegen 1:** Auf der Testversion bei Cloudflare mit Einladungslink. Sie ist passwortgeschützt, das Passwort gibt es auf Anfrage. „Duell erstellen“ auf GitHub Pages leitet dorthin weiter.
+
+Neu in 0.4: der **Pionier**, der fern der Basis bauen lässt, Baustellen beschleunigt und Gebäude repariert, das **Radar**, das weit in den Nebel blickt, und der **Graber**, ein Alien, das sich unter Mauern hindurchgräbt. Die Aliens richten sich jetzt nach dem Schwierigkeitsgrad, ihre Nester wachsen langsamer.
 
 Neu in 0.3: der Modus **Kolonie** (siehe unten). Dazu wählbare Kartengrößen (Klein, Mittel, Groß), Sammler, die den knapperen Rohstoff holen, und Einheiten, die selbst gewählte Ziele nur noch 20 m weit verfolgen.
 
@@ -69,17 +71,19 @@ cd web && npx astro preview
 ## Spielstand (Prototyp 0.1)
 
 - Zwei Rohstoffe: Ferrit (Kristalle) und Plasma (Quellen). Die Sammler fahren selbst zum knapperen Rohstoff.
-- Sechs Einheiten, gebaut im HQ über die Tasten X C V B N M (in dieser Reihenfolge) oder die Knöpfe:
+- Sieben Einheiten, gebaut im HQ über die Tasten X C V B N M Y (in dieser Reihenfolge) oder die Knöpfe:
   - **Sammler** (50 F): Sechsrad-Laster, dessen Erzbunker sich sichtbar füllt.
   - **Späher** (60 F / 10 P): schneller 4×4-Spähwagen mit Maschinenkanone.
   - **Panzer** (100 F / 25 P): Kampfpanzer, das Rückgrat der Armee.
   - **Bollwerk** (220 F / 90 P, braucht eine Fabrik): schwerer Panzer mit Reaktivpanzerung, Räumschild und Dachmaschinengewehr.
   - **Raketenwerfer** (80 F / 70 P): große Reichweite, Raketen mit Rauchspur.
   - **Haubitze** (150 F / 110 P, braucht eine Fabrik): Artillerie mit Stützspaten, Granaten im Bogen und Flächenschaden.
-- Vier baubare Gebäude (Tasten G, H, J, U oder Knöpfe) und Schutzmauern (siehe unten). Der Raketenturm (U, 160 Ferrit / 60 Plasma) schießt mit 24 m weiter als der Geschützturm (17 m), feuert langsamer, aber seine Raketen treffen auch Fahrzeuge neben dem Ziel. Die Gegner-KI baut ab etwa Minute 4,5 selbst Raketentürme hinter ihre Geschütztürme. Eine durchscheinende Vorschau zeigt, ob der Platz passt: in Reichweite eigener Gebäude, auf ebenem Boden, mit Abstand zu Gebäuden und Rohstofffeldern. Linksklick baut, mit Shift mehrere, Rechtsklick oder Esc bricht ab. Das Gebäude wächst dann aus dem Boden und arbeitet erst, wenn es fertig ist.
+  - **Pionier** (120 F): unbewaffnetes Kettenfahrzeug mit Planierschild und Kran. Im Umkreis von 24 m um ihn darf gebaut werden, auch weit weg von der Basis (Außenposten an fernen Feldern). Baustellen neben ihm wachsen doppelt so schnell, beschädigte eigene Gebäude in der Nähe repariert er. Die KI baut keine Pioniere, in der Kampagne gibt es ihn nicht.
+- Fünf baubare Gebäude (Tasten G, H, J, U, Ü oder Knöpfe) und Schutzmauern (siehe unten). Der Raketenturm (U, 160 Ferrit / 60 Plasma) schießt mit 24 m weiter als der Geschützturm (17 m), feuert langsamer, aber seine Raketen treffen auch Fahrzeuge neben dem Ziel. Die Gegner-KI baut ab etwa Minute 4,5 selbst Raketentürme hinter ihre Geschütztürme. Eine durchscheinende Vorschau zeigt, ob der Platz passt: in Reichweite eigener Gebäude, auf ebenem Boden, mit Abstand zu Gebäuden und Rohstofffeldern. Linksklick baut, mit Shift mehrere, Rechtsklick oder Esc bricht ab. Das Gebäude wächst dann aus dem Boden und arbeitet erst, wenn es fertig ist.
   - **Geschützturm** (120 F / 40 P): Betonsockel mit Brüstung, Drehkopf mit Zwillingsrohren. Verteidigt die Basis selbstständig.
   - **Raffinerie** (150 F / 0 P): Halle, zwei Silos auf Stelzen, Abladebucht mit Förderband. Sammler liefern an der nächsten Abladestelle ab, das verkürzt ihre Wege.
   - **Fabrik** (200 F / 80 P): Halle mit Sheddach, Portalkran und Kühlaggregat. Jede Fabrik beschleunigt die Produktion im HQ um 40 % (bis zu drei zählen).
+  - **Radar** (100 F / 50 P): Gitterturm mit drehender Antenne. Fertig gebaut deckt es 55 m Nebel auf, mehr als doppelt so viel wie das HQ. Nicht in der Kampagne.
 - Gegner-KI (Vaar-Schwarm) in drei Ebenen:
   - **Strategie:** Die KI sieht nur, was ihre Einheiten und Gebäude erfassen, und merkt es sich. Ein Späher erkundet Felder, Kartenmitte und Spielerbasis. Gebaut wird als Konter auf das Gesehene: Haubitzen gegen Geschütztürme (ohne Fabrik Raketenwerfer), Raketenwerfer und Bollwerke gegen viel Panzerung, Späher gegen Artillerie. Die Wirtschaft wächst mit zwei Sammlern je Raffinerie. Nach etwa vier Minuten entsteht ein Außenposten mit zweiter Raffinerie und Geschützturm an einem weiteren Feld.
   - **Verteidigung:** Gegner nahe Basis oder Sammlern gelten als Bedrohung. Die Reserve rückt aus, bei Übermacht kehrt auch eine laufende Angriffswelle um. Sammler fliehen und meiden umkämpfte Felder, neue Geschütztürme kommen an die bedrohte Seite.
@@ -98,7 +102,7 @@ cd web && npx astro preview
   - **Zufriedenheit** (0–100): Wohnraum, Versorgung, Energie, Fortschritt und Verluste bestimmen sie. Zufriedene Kolonisten arbeiten schneller und locken Zuzug an, unzufriedene wandern ab.
   - **Labor:** sechs Forschungsvorhaben (`game/src/research.rs`), etwa Solarzellen II, Hydroponik, Zielsysteme und Funkverstärker. Zwei davon haben eine Voraussetzung.
   - **Sieg:** zehn Wellen überstehen oder einen Funkmast bauen, der mit genug Energie zwei Minuten lang einen Funkspruch zur Erde sendet. Niederlage: das HQ geht verloren. Der Endbildschirm erzählt, wie es der Kolonie ergangen ist.
-  - **Gegner:** im Hauptmenü wählbar. VAAR greift wie gewohnt aus seiner Basis an. Die **Aliens** (`game/src/aliens.rs`) haben keine Basis, sondern zwei bis vier Nester (je nach Kartengröße), aus denen die Wellen kommen. Es gibt drei Arten mit eigenen Modellen und Effekten: den schnellen Schwärmer (Biss), den Speier (Säure auf Entfernung) und den zähen Koloss (Schlag mit Flächenschaden). Schwärmer bewachen die Nester. Nach jeder Finsternis wachsen die Nester, jedes zerstörte Nest macht die Wellen kleiner.
+  - **Gegner:** im Hauptmenü wählbar. VAAR greift wie gewohnt aus seiner Basis an. Die **Aliens** (`game/src/aliens.rs`) haben keine Basis, sondern zwei bis vier Nester (je nach Kartengröße), aus denen die Wellen kommen. Es gibt vier Arten mit eigenen Modellen und Effekten: den schnellen Schwärmer (Biss), den Speier (Säure auf Entfernung), den zähen Koloss (Schlag mit Flächenschaden) und ab der vierten Finsternis den Graber. Er gräbt sich ein, zieht unter Mauern hindurch und taucht an den inneren Gebäuden auf. Unter der Erde ist er unsichtbar und nicht angreifbar, nur ein Radar ortet ihn (Staub und ein blinkendes Kreuz auf der Minikarte). Schwärmer bewachen die Nester. Nach jeder Finsternis wachsen die Nester, jedes zerstörte Nest macht die Wellen kleiner. Die Wellen sind auf Leicht kleiner und auf Schwer größer.
   - **Speichern** (`game/src/save.rs`): nur zwischen den Wellen, von Hand im Pausemenü und automatisch nach jeder Finsternis. „Kolonie fortsetzen“ im Hauptmenü lädt den Stand. Er liegt im localStorage des Browsers.
 - Ton (`game/src/audio.rs`): Alle Geräusche und die Musik sind synthetisch erzeugt, ohne fremde Aufnahmen. `python3 tools/make_sounds.py` im Ordner `game` baut sie neu nach `assets/sounds`, die 2000-Fassung nach `assets/sounds/y2000` und die 1996-Fassung nach `assets/sounds/retro` (braucht ffmpeg). Mit `python3 tools/make_sounds.py y2000` (ebenso `now`, `retro`) entsteht nur eine Fassung. Waffen, Treffer und Explosionen werden mit der Entfernung zum Blickpunkt leiser, höchstens 24 Klänge spielen gleichzeitig. Meldungen gibt es für Baubeginn, fertiges Gebäude, neue Einheit, Befehl, Angriffsalarm, Sieg und Niederlage. Im Browser beginnt der Ton nach dem ersten Klick oder Tastendruck.
 - Nebel des Krieges (`game/src/fog.rs`): Unerkundetes Gelände ist dunkel, Erkundetes gedämpft, nur was eigene Einheiten und Gebäude sehen, ist hell (auch auf der Minikarte). Gegner im Nebel sind unsichtbar und nicht anwählbar, gegnerische Gebäude bleiben nach der Entdeckung sichtbar. Eigene Einheiten schießen nur auf Gesehenes; der Späher sieht am weitesten (28 m), die Haubitze schießt weiter (27 m), als sie sieht (15 m), und braucht Aufklärung.
@@ -177,8 +181,8 @@ Danach kennt das Pages-Projekt die Klasse über die Bindung in `web/wrangler.tom
 ## Mögliche nächste Schritte
 
 - Baukasten aus Chassis und Waffe
-- Pionierfahrzeug, das Gebäude errichtet, und weitere Gebäudetypen (Radar)
-- Kolonie: Balance über mehrere Partien, weitere Alien-Arten
+- KI, die selbst Pioniere und Radar nutzt
+- Kolonie: Balance über mehrere Partien, fliegende Aliens
 - Diplomatie mit mehreren KI-Fraktionen
 - Duell: Wiederverbinden, Zuschauer, mehr als zwei Spieler
 - Texturen als KTX2 (GPU-komprimiert) statt JPG, sobald KTX-Software verfügbar ist
