@@ -403,13 +403,22 @@ pub fn setup_colony_hud(mut commands: Commands, cfg: Res<MatchConfig>) {
     ));
 }
 
-pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text, &mut TextColor), With<ColonyText>>) {
+pub fn update_colony_hud(
+    colony: Option<Res<Colony>>,
+    mut text: Query<(&mut Text, &mut TextColor), With<ColonyText>>,
+    cfg: Option<Res<MatchConfig>>,
+    nests: Query<(), With<crate::aliens::Nest>>,
+) {
     let (Some(c), Ok((mut t, mut color))) = (colony, text.single_mut()) else { return };
-    let mast = match c.mast {
+    let mut mast = match c.mast {
         Mast::None => String::new(),
         Mast::Building => "  |  Funkmast im Bau".into(),
         Mast::Ready => format!("  |  Funkspruch {:.0} %", c.transmit * 100.0),
     };
+    // gegen die Aliens: wie viele Nester noch stehen
+    if cfg.is_some_and(|c| c.vs_aliens()) {
+        mast += &format!("  |  Nester {}/{}", nests.iter().count(), crate::aliens::nest_count());
+    }
     let msg = format!(
         "Kolonisten {:.0}/{:.0}{}  |  Versorgung {:.0}  |  Arbeiter {:.0}/{:.0}  |  Energie {:.0}/{:.0}  |  Zufriedenheit {:.0} %  |  Leistung {:.0} %",
         c.colonists,

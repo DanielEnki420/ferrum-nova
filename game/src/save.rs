@@ -26,9 +26,9 @@ use crate::models::ModelKit;
 use crate::research::{Research, Tech};
 
 const MAGIC: &[u8; 4] = b"FNK1";
-/// 2: mit Forschung (research.rs), 3: mit Zufriedenheit, 4: mit Gegnerwahl (Aliens);
-/// ältere Stände bleiben lesbar
-const VERSION: u8 = 4;
+/// 2: mit Forschung (research.rs), 3: mit Zufriedenheit, 4: mit Gegnerwahl (Aliens),
+/// 5: mit Alien-Nestern; ältere Stände bleiben lesbar
+const VERSION: u8 = 5;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
@@ -112,6 +112,8 @@ pub struct SaveData {
     pub grief: f32,
     /// Gegner: Aliens statt VAAR (aliens.rs)
     pub aliens: bool,
+    /// Alien-Nester: Lage, Lebenspunkte, Stärke (None: Stand von vor den Nestern, neu anlegen)
+    pub nests: Option<Vec<(Vec3, f32, f32)>>,
 }
 
 impl SaveData {
@@ -268,6 +270,13 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
     w.f32(d.mood);
     w.f32(d.grief);
     w.u8(d.aliens as u8);
+    let nests = d.nests.as_deref().unwrap_or_default();
+    w.u32(nests.len() as u32);
+    for (p, hp, level) in nests {
+        w.vec3(*p);
+        w.f32(*hp);
+        w.f32(*level);
+    }
     let sum = checksum(&w.0);
     w.u32(sum);
     w.0
@@ -346,6 +355,13 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
     }
     (d.mood, d.grief) = if version >= 3 { (r.f32()?.clamp(0.0, 100.0), r.f32()?.max(0.0)) } else { (crate::colony::START_MOOD, 0.0) };
     d.aliens = version >= 4 && r.u8()? == 1;
+    if version >= 5 {
+        let mut nests = Vec::new();
+        for _ in 0..r.count()? {
+            nests.push((r.vec3()?, r.f32()?.clamp(1.0, crate::aliens::NEST_HP), r.f32()?.clamp(1.0, 2.0)));
+        }
+        d.nests = Some(nests);
+    }
     // ohne eigenes HQ ist der Stand unbrauchbar
     (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
 }
@@ -491,6 +507,17 @@ pub fn apply_load(
         let e = crate::world::spawn_hq(&mut commands, &kit, h.team, h.pos);
         commands.entity(e).insert((Health { hp: h.hp, max: 3000.0 }, Hq { queue: h.queue.clone(), progress: h.progress }));
     }
+    // Nester mit frischen Wächtern; ein Stand von vor den Nestern bekommt die Anfangsnester
+    if d.aliens {
+        match &d.nests {
+            Some(list) => {
+                for (p, hp, level) in list {
+                    crate::aliens::spawn_nest_with_guards(&mut commands, &kit, *p, *level, *hp);
+                }
+            }
+            None => crate::aliens::spawn_nests(&mut commands, &kit),
+        }
+    }
     for s in &d.structures {
         let e = match s.progress {
             None => spawn_finished_structure(&mut commands, &kit, s.team, s.kind, s.pos, Some(s.rot)),
@@ -561,6 +588,7 @@ type SaveQueries<'w, 's> = (
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Hq)>,
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Structure, Option<&'static Construction>)>,
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Unit, &'static Heading, Option<&'static Harvester>)>,
+    Query<'w, 's, (&'static Transform, &'static Health, &'static crate::aliens::Nest)>,
 );
 
 /// Knöpfe: „Speichern" nur in der Kolonie, „Kolonie fortsetzen" nur mit gültigem Stand
@@ -623,7 +651,8 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
         units: q
             .3
             .iter()
-            .filter(|(_, _, h, _, _, _)| alive(h))
+            // Aliens nicht: Wellen gibt es beim Speichern keine, Wächter entstehen beim Laden neu
+            .filter(|(_, _, h, u, _, _)| alive(h) && !u.kind.is_alien())
             .map(|(t, team, h, u, head, harv)| SavedUnit {
                 team: *team,
                 kind: u.kind,
@@ -639,6 +668,7 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
         mood: c.mood,
         grief: c.grief,
         aliens: ai.aliens,
+        nests: Some(q.4.iter().filter(|(_, h, _)| alive(h)).map(|(t, h, n)| (t.translation, h.hp, n.level)).collect()),
     }
 }
 
@@ -749,6 +779,7 @@ mod tests {
             mood: 72.5,
             grief: 4.0,
             aliens: true,
+            nests: Some(vec![(Vec3::new(60.0, 0.5, -60.0), 900.0, 1.5)]),
         }
     }
 
@@ -775,8 +806,9 @@ mod tests {
         d.research_current = None;
         (d.mood, d.grief) = (crate::colony::START_MOOD, 0.0);
         d.aliens = false;
+        d.nests = None;
         let mut b = encode(&d);
-        b.truncate(b.len() - 4 - 1 - 8 - 5); // Prüfsumme, Gegner (1), Zufriedenheit (8) und leeren Forschungsteil (5) weg
+        b.truncate(b.len() - 4 - 4 - 1 - 8 - 5); // Prüfsumme, Nester (4), Gegner (1), Zufriedenheit (8) und leeren Forschungsteil (5) weg
         b[4] = 1;
         let sum = checksum(&b);
         b.extend_from_slice(&sum.to_le_bytes());

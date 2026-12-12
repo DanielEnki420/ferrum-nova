@@ -25,6 +25,8 @@ pub struct ModelKit {
     pub vehicles: [[VehicleMeshes; 2]; 6],
     /// Aliens (Schwärmer, Speier, Koloss) und ihre Stoffe: feuchte Haut, Leuchtdrüsen, Säure
     pub aliens: [crate::aliens::AlienMeshes; 3],
+    /// Alien-Nest: Hügel und leuchtende Poren
+    pub nest: (Handle<Mesh>, Handle<Mesh>),
     pub alien_mat: Handle<StandardMaterial>,
     pub alien_glow: Handle<StandardMaterial>,
     pub acid_mat: Handle<StandardMaterial>,
@@ -113,6 +115,7 @@ impl ModelKit {
                 [vehicles::build_haubitze(PLAYER, meshes), vehicles::build_haubitze(ENEMY, meshes)],
             ],
             aliens: crate::aliens::build_all(meshes),
+            nest: crate::aliens::build_nest(meshes),
             alien_mat: mats.add(StandardMaterial {
                 perceptual_roughness: 0.3,
                 metallic: 0.0,

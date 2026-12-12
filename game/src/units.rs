@@ -637,16 +637,16 @@ pub fn projectiles(
 pub fn deaths(
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
-    q: Query<(Entity, &Health, &Transform, Option<&Building>, Option<&Unit>, Option<&Team>)>,
+    q: Query<(Entity, &Health, &Transform, Option<&Building>, Option<&Unit>, Option<&Team>, Has<crate::aliens::Nest>)>,
 ) {
-    for (e, h, t, building, unit, team) in &q {
+    for (e, h, t, building, unit, team, nest) in &q {
         if h.hp > 0.0 {
             continue;
         }
-        let organic = unit.is_some_and(|u| u.kind.is_alien());
+        let organic = nest || unit.is_some_and(|u| u.kind.is_alien());
         let wreck = unit.zip(team).filter(|_| !organic).map(|(u, team)| crate::fx::WreckInfo { kind: u.kind, team: *team, rot: t.rotation });
         if organic {
-            fx.write(FxEvent::Splat { pos: t.translation, size: unit.map_or(1.0, |u| u.radius) });
+            fx.write(FxEvent::Splat { pos: t.translation, size: unit.map_or(3.0, |u| u.radius) });
         } else {
             fx.write(FxEvent::Death { pos: t.translation, big: building.is_some_and(|b| b.radius > 2.5), wreck });
         }
@@ -655,7 +655,7 @@ pub fn deaths(
             Some(b) => {
                 commands
                     .entity(e)
-                    .remove::<(Team, Health, Building, Structure, Hq, Depot, Weapon, AttackTarget, TurretRef, RisePivot, Construction, Selected)>()
+                    .remove::<(Team, Health, Building, Structure, Hq, Depot, Weapon, AttackTarget, TurretRef, RisePivot, Construction, Selected, crate::aliens::Nest)>()
                     .insert(crate::fx::Collapse::new(t, b.radius));
             }
             None => commands.entity(e).try_despawn(),

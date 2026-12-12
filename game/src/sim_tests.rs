@@ -1040,7 +1040,9 @@ fn alien_wave_comes_with_the_eclipse() {
     app.update();
     let members = app.world().resource::<AiState>().wave.as_ref().expect("Welle").members.clone();
     let pace = app.world().resource::<AiState>().pace;
-    let (swarm, speier, koloss) = wave_mix(1, crate::colony::wave_size(1, &pace));
+    // ohne Nester: nur ein Viertel der Welle, vom Kartenrand
+    let size = ((crate::colony::wave_size(1, &pace) as f32 * crate::aliens::hive_factor(&[])).round() as usize).max(1);
+    let (swarm, speier, koloss) = wave_mix(1, size);
     assert_eq!(members.len(), swarm + speier + koloss);
     for e in &members {
         let u = app.world().get::<Unit>(*e).unwrap();
@@ -1112,3 +1114,92 @@ fn schwaermer_bites_in_melee() {
     assert!(app.world().get::<Health>(bug).unwrap().hp < 75.0, "Panzer wehrt sich");
 }
 
+
+/// Nester: Wächter stehen bereit, die Welle kommt aus den Nestern, sie wachsen nach jeder
+/// Finsternis, und ohne Nester sind die Wellen klein
+#[test]
+fn nests_send_waves_grow_and_shrink_them() {
+    use crate::aliens::{alien_waves, nest_count, spawn_nests, Nest, NestGuard};
+    use crate::halkyon::{until_next, Eclipse};
+    let mut app = app();
+    {
+        let mut ai = app.world_mut().resource_mut::<AiState>();
+        ai.aliens = true;
+        ai.colony = true;
+    }
+    app.insert_resource(Eclipse { clock: 5.0, shade: 0.0 });
+    app.add_systems(Update, (snapshot, alien_waves).chain());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| spawn_nests(&mut world.commands(), &kit));
+    app.world_mut().flush();
+    let nests: Vec<(Entity, Vec3)> = app.world_mut().query::<(Entity, &Transform, &Nest)>().iter(app.world()).map(|(e, t, _)| (e, t.translation)).collect();
+    assert_eq!(nests.len(), nest_count());
+    assert!(nests.iter().all(|(_, p)| flat(*p).distance(flat(player_hq())) > 60.0), "Nester zu nah an der Kolonie");
+    let guards = app.world_mut().query::<&NestGuard>().iter(app.world()).count();
+    assert_eq!(guards, 3 * nests.len(), "drei Wächter je Nest");
+    app.update();
+    // Finsternis: die Welle kommt aus den Nestern
+    app.world_mut().resource_mut::<Eclipse>().clock = until_next(0.0) + 1.0;
+    app.update();
+    let members = app.world().resource::<AiState>().wave.as_ref().expect("Welle").members.clone();
+    let full = members.len();
+    for e in &members {
+        let p = app.world().get::<Transform>(*e).unwrap().translation;
+        assert!(nests.iter().any(|(_, n)| flat(*n).distance(flat(p)) < 14.0), "Alien nicht am Nest: {p}");
+    }
+    // Finsternis vorbei: die Nester wachsen (Wächter werden aufgefüllt, ab Stärke 1,5 einer mehr)
+    for e in members {
+        app.world_mut().entity_mut(e).despawn();
+    }
+    app.world_mut().resource_mut::<Eclipse>().clock = until_next(0.0) + 200.0;
+    for _ in 0..12 {
+        app.update();
+    }
+    assert!(app.world().resource::<AiState>().wave.is_none());
+    let levels: Vec<f32> = app.world_mut().query::<&Nest>().iter(app.world()).map(|n| n.level).collect();
+    assert!(levels.iter().all(|l| *l > 1.0), "Nester wachsen nicht: {levels:?}");
+    // alle Nester zerstört: die nächste Welle ist deutlich kleiner und kommt vom Kartenrand
+    for (e, _) in &nests {
+        app.world_mut().entity_mut(*e).despawn();
+    }
+    let next = crate::halkyon::begun(until_next(0.0) + 200.0);
+    let mut t = until_next(0.0) + 200.0;
+    while crate::halkyon::begun(t) == next || until_next(t) > 0.0 {
+        t += 1.0;
+    }
+    app.world_mut().resource_mut::<Eclipse>().clock = t;
+    app.update();
+    let small = app.world().resource::<AiState>().wave.as_ref().expect("zweite Welle").members.clone();
+    assert!(small.len() < full, "ohne Nester gleich groß: {} gegen {full}", small.len());
+    for e in &small {
+        let p = app.world().get::<Transform>(*e).unwrap().translation;
+        assert!(flat(p).distance(flat(enemy_hq())) < 15.0);
+    }
+}
+
+/// Wächter greifen an, wer ihrem Nest zu nahe kommt, aber nicht, wer weit weg ist
+#[test]
+fn guards_defend_their_nest() {
+    use crate::aliens::{alien_waves, spawn_nest_with_guards, NestGuard};
+    use crate::halkyon::Eclipse;
+    use crate::world::spawn_unit;
+    for (dist, alarm) in [(14.0, true), (45.0, false)] {
+        let mut app = app();
+        app.world_mut().resource_mut::<AiState>().aliens = true;
+        app.insert_resource(Eclipse { clock: 5.0, shade: 0.0 });
+        app.add_systems(Update, (snapshot, alien_waves).chain());
+        let home = enemy_hq();
+        app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            spawn_nest_with_guards(&mut c, &kit, home, 1.0, 1400.0);
+            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, home + Vec3::new(-dist, 0.0, 0.0));
+        });
+        app.world_mut().flush();
+        for _ in 0..15 {
+            app.update();
+        }
+        let w = app.world_mut();
+        let attacking = w.query::<(&NestGuard, Option<&AttackTarget>)>().iter(w).filter(|(_, a)| a.is_some()).count();
+        assert_eq!(attacking > 0, alarm, "Abstand {dist}: {attacking} Wächter greifen an");
+    }
+}

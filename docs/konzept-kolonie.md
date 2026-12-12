@@ -89,7 +89,8 @@ Anfang ist VAAR deutlich günstiger.
    Fortschritt und Verluste bestimmen sie; sie wirkt auf Leistung, Zuzug und Abwanderung),
    eigene Alien-Fraktion (erster Schritt erledigt: Wahl im Menü „Gegner in der Kolonie",
    Schwärmer, Speier und Koloss mit eigenen Modellen, Effekten und Klängen; ohne Basis, Wellen
-   bei jeder Finsternis vom Kartenrand. Offen: Nester auf der Karte).
+   bei jeder Finsternis aus Alien-Nestern. Die Nester werden von Schwärmern bewacht und wachsen nach
+   jeder Finsternis; jedes zerstörte Nest macht die Wellen kleiner).
 
 Nach Schritt 1 und nach Schritt 3 jeweils selbst spielen und die Balance prüfen, bevor es
 weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `sim_tests.rs`.

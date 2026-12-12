@@ -187,7 +187,7 @@ fn main() {
                 fx::update_collapse,
                 fx::ambient_fx,
                 units::spin_wheels,
-                aliens::walk,
+                (aliens::walk, aliens::pulse_nests),
                 units::vehicle_visuals,
                 models::pulse_lights,
                 models::pulse_beacons,

@@ -222,6 +222,38 @@ fn build_koloss(meshes: &mut Assets<Mesh>) -> AlienMeshes {
     AlienMeshes { body: finish(g, meshes).expect("Koloss"), glow: finish(glow, meshes), legs, stride: 0.75, bob: 0.12 }
 }
 
+/// Nest: flacher Hügel aus Panzerplatten, Brutknollen rundum, leuchtende Poren und ein Schlund
+pub fn build_nest(meshes: &mut Assets<Mesh>) -> (Handle<Mesh>, Handle<Mesh>) {
+    let s = skin(Color::srgb(0.33, 0.25, 0.34));
+    let mut g = Geo::default();
+    blob(&mut g, Vec3::new(0.0, 0.2, 0.0), Vec3::new(2.7, 1.3, 2.5), s.shell);
+    blob(&mut g, Vec3::new(0.0, 1.1, 0.0), Vec3::new(1.5, 0.9, 1.4), s.hide);
+    // Wulst um den Schlund
+    for i in 0..10 {
+        let a = i as f32 / 10.0 * std::f32::consts::TAU;
+        blob(&mut g, Vec3::new(a.cos() * 0.75, 1.85, a.sin() * 0.75), Vec3::new(0.32, 0.22, 0.32), s.hide);
+    }
+    // Brutknollen und Stacheln am Rand
+    for i in 0..7 {
+        let a = i as f32 / 7.0 * std::f32::consts::TAU + 0.4;
+        let r = 2.2 + 0.25 * ((i * 3) % 2) as f32;
+        let size = 0.55 + 0.2 * ((i * 5) % 3) as f32 / 2.0;
+        blob(&mut g, Vec3::new(a.cos() * r, 0.45, a.sin() * r), Vec3::new(size, size * 0.85, size), s.hide);
+        let base = Vec3::new(a.cos() * 1.6, 1.0, a.sin() * 1.6);
+        spike(&mut g, base, base + Vec3::new(a.cos() * 0.7, 1.1, a.sin() * 0.7), 0.14, s.bone);
+    }
+    mottle(&mut g, &s, 911);
+    let mut glow = Geo::default();
+    glow.frustum(Vec3::new(0.0, 1.93, 0.0), 0.55, 0.45, 0.06, Vec3::Y, 16, Vec3::ONE);
+    for i in 0..9 {
+        let a = i as f32 / 9.0 * std::f32::consts::TAU + 0.2;
+        let r = 1.25 + 0.35 * ((i * 7) % 3) as f32 / 2.0;
+        let y = 1.4 - 0.35 * (r - 1.25);
+        blob(&mut glow, Vec3::new(a.cos() * r, y, a.sin() * r), Vec3::new(0.13, 0.09, 0.13), Vec3::ONE);
+    }
+    (meshes.add(g.build().expect("Nest")), meshes.add(glow.build().expect("Nest-Glühen")))
+}
+
 pub fn build_all(meshes: &mut Assets<Mesh>) -> [AlienMeshes; 3] {
     [build_schwaermer(meshes), build_speier(meshes), build_koloss(meshes)]
 }
@@ -270,6 +302,123 @@ pub fn walk(
     }
 }
 
+// ---------------------------------------------------------------- Nester
+
+/// Alien-Nest: Ausgangspunkt der Wellen. Es wächst mit jeder überstandenen Finsternis.
+#[derive(Component)]
+pub struct Nest {
+    /// Stärke 1..=`NEST_MAX`: bestimmt Wellengröße und Zahl der Wächter
+    pub level: f32,
+}
+
+/// Schwärmer, der sein Nest bewacht
+#[derive(Component)]
+pub struct NestGuard(pub Entity);
+
+/// Sichtbarer Teil des Nests: pulsiert und wächst mit der Stärke
+#[derive(Component)]
+pub struct NestBody;
+
+pub const NEST_HP: f32 = 1400.0;
+pub const NEST_RADIUS: f32 = 2.8;
+/// Wachstum je überstandener Finsternis und Obergrenze
+const NEST_GROWTH: f32 = 0.25;
+const NEST_MAX: f32 = 2.0;
+/// So weit um ihr Nest greifen Wächter an, so weit verfolgen sie höchstens
+const GUARD_ALERT: f32 = 18.0;
+const GUARD_LEASH: f32 = 30.0;
+
+/// Zahl der Nester: zwei auf der kleinen, drei auf der mittleren, vier auf der großen Karte
+pub fn nest_count() -> usize {
+    ((map_scale() * 2.0).round() as usize).clamp(2, 4)
+}
+
+/// Plätze der Nester: die Gegend der (fehlenden) VAAR-Basis, dann die Rohstofffelder, die am
+/// weitesten von der Kolonie entfernt sind, je ein Stück hinter dem Feld (von der Kolonie aus)
+pub fn nest_sites() -> Vec<Vec3> {
+    let lim = map_half() - 8.0;
+    let mut sites = vec![enemy_hq()];
+    let mut fields: Vec<Vec3> = crate::terrain::fields().map(|f| f.0).collect();
+    fields.sort_by(|a, b| b.distance(player_hq()).total_cmp(&a.distance(player_hq())));
+    for f in fields {
+        if sites.len() >= nest_count() {
+            break;
+        }
+        let away = flat(f - player_hq()).normalize_or_zero();
+        let p = f + away * 8.0;
+        let p = Vec3::new(p.x.clamp(-lim, lim), 0.0, p.z.clamp(-lim, lim));
+        if sites.iter().all(|s| s.distance(p) > 28.0) && p.distance(player_hq()) > 60.0 * map_scale() {
+            sites.push(p);
+        }
+    }
+    sites
+}
+
+/// Ein Nest samt Modell
+pub fn spawn_nest(c: &mut Commands, k: &ModelKit, pos: Vec3, level: f32, hp: f32) -> Entity {
+    let root = c
+        .spawn((
+            Transform::from_translation(crate::terrain::on_ground(pos)),
+            Visibility::default(),
+            ENEMY,
+            Health { hp, max: NEST_HP },
+            Building { radius: NEST_RADIUS },
+            Nest { level },
+        ))
+        .id();
+    let body = c.spawn((Transform::default(), Visibility::default(), NestBody)).id();
+    c.entity(root).add_child(body);
+    let a = c.spawn((Mesh3d(k.nest.0.clone()), MeshMaterial3d(k.alien_mat.clone()), Transform::default())).id();
+    let b = c.spawn((Mesh3d(k.nest.1.clone()), MeshMaterial3d(k.alien_glow.clone()), Transform::default())).id();
+    c.entity(body).add_children(&[a, b]);
+    root
+}
+
+/// Wächter am Nest auffüllen: zwei plus die Stärke des Nests
+fn guards_for(level: f32) -> usize {
+    2 + level.round() as usize
+}
+
+fn spawn_guards(c: &mut Commands, k: &ModelKit, nest: Entity, at: Vec3, n: usize, offset: usize) {
+    for i in 0..n {
+        let a = (i + offset) as f32 * 2.399;
+        let pos = at + Vec3::new(a.cos(), 0.0, a.sin()) * (NEST_RADIUS + 2.5 + (i % 2) as f32 * 1.5);
+        let e = crate::world::spawn_unit(c, k, ENEMY, UnitKind::Schwaermer, pos);
+        c.entity(e).insert(NestGuard(nest));
+    }
+}
+
+/// Ein Nest samt Wächtern (Laden eines Spielstands)
+pub fn spawn_nest_with_guards(c: &mut Commands, k: &ModelKit, pos: Vec3, level: f32, hp: f32) {
+    let nest = spawn_nest(c, k, pos, level, hp);
+    spawn_guards(c, k, nest, pos, guards_for(level), 0);
+}
+
+/// Zu Beginn der Partie gegen die Aliens: Nester mit Wächtern
+pub fn spawn_nests(c: &mut Commands, k: &ModelKit) {
+    for p in nest_sites() {
+        let nest = spawn_nest(c, k, p, 1.0, NEST_HP);
+        spawn_guards(c, k, nest, p, guards_for(1.0), 0);
+    }
+}
+
+/// Faktor auf die Wellengröße: ohne Nester ein Viertel (Reste vom Kartenrand), mit allen Nestern
+/// in Grundstärke voll, gewachsene Nester darüber hinaus
+pub fn hive_factor(levels: &[f32]) -> f32 {
+    (0.25 + 0.75 * levels.iter().sum::<f32>() / nest_count() as f32).min(1.75)
+}
+
+/// Nester pulsieren und wachsen sichtbar mit ihrer Stärke
+pub fn pulse_nests(time: Res<Time>, nests: Query<&Nest>, mut bodies: Query<(&ChildOf, &mut Transform), With<NestBody>>) {
+    let t = time.elapsed_secs();
+    for (parent, mut tf) in &mut bodies {
+        let Ok(n) = nests.get(parent.parent()) else { continue };
+        let size = 0.75 + 0.25 * n.level;
+        let beat = 1.0 + 0.03 * (t * 2.2 + parent.parent().index_u32() as f32).sin();
+        tf.scale = Vec3::new(size * beat, size / beat, size * beat);
+    }
+}
+
 // ---------------------------------------------------------------- Wellen
 
 /// So weit sieht und wittert ein Alien seine Beute
@@ -291,25 +440,19 @@ pub fn wave_mix(n: u32, size: usize) -> (usize, usize, usize) {
     (((swarm as usize).min(MAX_WAVE - k - s)), s, k)
 }
 
-/// Woher die Welle kommt: die Gegend der (hier fehlenden) VAAR-Basis, ab der dritten Welle
-/// zusätzlich das Rohstofffeld, das am weitesten von der Kolonie entfernt ist
-pub fn spawn_points(n: u32) -> Vec<Vec3> {
-    let mut points = vec![enemy_hq()];
-    if n >= 3
-        && let Some(far) = crate::terrain::fields()
-            .map(|f| f.0)
-            .filter(|p| p.distance(enemy_hq()) > 30.0)
-            .max_by(|a, b| a.distance(player_hq()).total_cmp(&b.distance(player_hq())))
-    {
-        points.push(far);
+/// Woher die Welle kommt: aus den lebenden Nestern (ein Stück vor dem Nest, zur Kolonie hin);
+/// gibt es keine mehr, aus der Gegend der fehlenden VAAR-Basis
+pub fn spawn_points(nests: &[Vec3]) -> Vec<Vec3> {
+    if nests.is_empty() {
+        return vec![enemy_hq()];
     }
-    points
+    nests.iter().map(|n| *n + flat(player_hq() - *n).normalize_or_zero() * (NEST_RADIUS + 3.0)).collect()
 }
 
-/// Bei jeder Finsternis eine Welle aus Aliens; sie jagen, was sie wittern, sonst ziehen sie zum
-/// nächsten Gebäude der Kolonie. Ist die Welle tot, ist `AiState.wave` wieder leer (Sieg und
-/// Speichern hängen daran).
-#[allow(clippy::too_many_arguments)]
+/// Bei jeder Finsternis eine Welle aus den Nestern; sie jagen, was sie wittern, sonst ziehen sie
+/// zum nächsten Gebäude der Kolonie. Ist die Welle tot, ist `AiState.wave` wieder leer (Sieg und
+/// Speichern hängen daran). Nach jeder Finsternis wachsen die Nester und füllen ihre Wächter auf.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn alien_waves(
     mut commands: Commands,
     time: Res<Time>,
@@ -319,27 +462,31 @@ pub fn alien_waves(
     kit: Option<Res<ModelKit>>,
     snap: Res<crate::units::Snapshot>,
     colony: Option<Res<crate::colony::Colony>>,
-    busy: Query<(), With<AttackTarget>>,
-    alive: Query<(), With<Unit>>,
-    mut state: Local<(Option<u32>, f32)>,
+    mut nests: Query<(Entity, &Transform, &mut Nest)>,
+    guards: Query<(Entity, &NestGuard, &Transform, Has<AttackTarget>, Has<MoveTo>)>,
+    (busy, alive): (Query<(), With<AttackTarget>>, Query<(), With<Unit>>),
+    mut state: Local<(Option<(u32, u32)>, f32)>,
 ) {
-    let (launched, tick) = &mut *state;
+    let (seen, tick) = &mut *state;
     if !ai.aliens || *outcome != Outcome::Running {
         return;
     }
     let Some(kit) = kit else { return };
     let clock = eclipse.clock;
-    let begun = crate::halkyon::begun(clock);
-    // nach dem Laden: schon begonnene Finsternisse nicht noch einmal auslösen
-    let last = launched.get_or_insert(begun);
+    let (begun, finished) = (crate::halkyon::begun(clock), crate::halkyon::finished(clock));
+    // nach dem Laden: schon begonnene oder vorbeie Finsternisse nicht noch einmal auswerten
+    let (last_begun, last_finished) = seen.get_or_insert((begun, finished));
     let goal = colony.as_deref().map_or(crate::colony::GOAL, |c| c.goal);
-    if begun > *last && crate::halkyon::until_next(clock) == 0.0 && begun <= goal {
-        *last = begun;
-        let (swarm, speier, koloss) = wave_mix(begun, crate::colony::wave_size(begun, &ai.pace));
+    if begun > *last_begun && crate::halkyon::until_next(clock) == 0.0 && begun <= goal {
+        *last_begun = begun;
+        let levels: Vec<f32> = nests.iter().map(|(_, _, n)| n.level).collect();
+        let size = ((crate::colony::wave_size(begun, &ai.pace) as f32 * hive_factor(&levels)).round() as usize).max(1);
+        let (swarm, speier, koloss) = wave_mix(begun, size);
         let kinds = std::iter::repeat_n(UnitKind::Koloss, koloss)
             .chain(std::iter::repeat_n(UnitKind::Speier, speier))
             .chain(std::iter::repeat_n(UnitKind::Schwaermer, swarm));
-        let points = spawn_points(begun);
+        let homes: Vec<Vec3> = nests.iter().map(|(_, t, _)| t.translation).collect();
+        let points = spawn_points(&homes);
         let mut members = Vec::new();
         for (i, kind) in kinds.enumerate() {
             // abwechselnd auf die Ausgänge verteilt, je Ausgang in einer Spirale
@@ -355,29 +502,70 @@ pub fn alien_waves(
         *tick = 0.2;
         return;
     }
+    if finished > *last_finished {
+        *last_finished = finished;
+        // Finsternis vorbei: Nester wachsen und füllen ihre Wächter auf
+        for (e, t, mut n) in &mut nests {
+            n.level = (n.level + NEST_GROWTH).min(NEST_MAX);
+            let have = guards.iter().filter(|g| g.1.0 == e).count();
+            let want = guards_for(n.level);
+            if want > have {
+                spawn_guards(&mut commands, &kit, e, t.translation, want - have, have);
+            }
+        }
+    }
     *tick -= time.delta_secs();
     if *tick > 0.0 {
         return;
     }
     *tick = 1.0;
+    // Ziele der Kolonie: Gebäude (fürs Weiterziehen) und alles, was sich wittern lässt
+    let prey: Vec<(Entity, Vec3, bool)> = snap.iter().filter(|(_, s)| s.team == PLAYER && !s.wall).map(|(e, s)| (*e, s.pos, s.is_building)).collect();
+    let nearest = |at: Vec3, within: f32, buildings: bool| {
+        prey.iter()
+            .filter(|p| p.1.distance(at) < within && (!buildings || p.2))
+            .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+            .copied()
+    };
+    // Wächter: greifen an, was ihrem Nest zu nahe kommt, und kehren zurück, wenn sie zu weit weg sind
+    for (e, guard, t, fighting, walking) in &guards {
+        let me = t.translation;
+        let Ok((_, home, _)) = nests.get(guard.0) else {
+            // Nest zerstört: der Wächter zieht auf eigene Faust los
+            commands.entity(e).remove::<NestGuard>();
+            if let Some((_, pos, _)) = nearest(me, f32::MAX, true) {
+                commands.entity(e).insert((MoveTo(pos), AttackMove));
+            }
+            continue;
+        };
+        let home = home.translation;
+        if fighting {
+            if flat(me).distance(flat(home)) > GUARD_LEASH {
+                commands.entity(e).remove::<(AttackTarget, AttackMove)>().insert(MoveTo(home + flat(me - home).normalize_or_zero() * (NEST_RADIUS + 3.0)));
+            }
+            continue;
+        }
+        if let Some((target, _, _)) = nearest(home, GUARD_ALERT, false) {
+            commands.entity(e).remove::<MoveTo>().insert(AttackTarget(target));
+        } else if !walking && flat(me).distance(flat(home)) > NEST_RADIUS + 6.0 {
+            commands.entity(e).insert(MoveTo(home + flat(me - home).normalize_or_zero() * (NEST_RADIUS + 3.0)));
+        }
+    }
     let Some(w) = &mut ai.wave else { return };
     w.members.retain(|e| alive.contains(*e));
     if w.members.is_empty() {
         ai.wave = None;
         return;
     }
-    // Ziele der Kolonie: Gebäude (fürs Weiterziehen) und alles, was sich wittern lässt
-    let prey: Vec<(Entity, Vec3, bool)> = snap.iter().filter(|(_, s)| s.team == PLAYER && !s.wall).map(|(e, s)| (*e, s.pos, s.is_building)).collect();
     for &e in &w.members {
         if busy.contains(e) {
             continue;
         }
         let Some(me) = snap.get(&e).map(|s| s.pos) else { continue };
-        let near = prey.iter().filter(|p| p.1.distance(me) < HUNT).min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)));
-        if let Some((t, _, _)) = near {
-            commands.entity(e).insert(AttackTarget(*t));
-        } else if let Some((_, pos, _)) = prey.iter().filter(|p| p.2).min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me))) {
-            commands.entity(e).insert((MoveTo(*pos), AttackMove));
+        if let Some((t, _, _)) = nearest(me, HUNT, false) {
+            commands.entity(e).insert(AttackTarget(t));
+        } else if let Some((_, pos, _)) = nearest(me, f32::MAX, true) {
+            commands.entity(e).insert((MoveTo(pos), AttackMove));
         }
     }
 }
@@ -412,8 +600,11 @@ mod tests {
         assert!(mixes.iter().all(|(a, b, c)| a + b + c <= MAX_WAVE));
         let value = |m: &(usize, usize, usize)| m.0 * 40 + m.1 * 120 + m.2 * 400;
         assert!(value(&mixes[9]) > 2 * value(&mixes[0]), "{mixes:?}");
-        assert_eq!(spawn_points(1).len(), 1);
-        assert_eq!(spawn_points(3).len(), 2, "später ein zweiter Ausgang");
+        assert_eq!(spawn_points(&[]), vec![enemy_hq()], "ohne Nester vom Kartenrand");
+        assert_eq!(spawn_points(&[enemy_hq(), Vec3::ZERO]).len(), 2);
+        assert!((hive_factor(&vec![1.0; nest_count()]) - 1.0).abs() < 1e-5, "alle Nester in Grundstärke: volle Wellen");
+        assert!((hive_factor(&[]) - 0.25).abs() < 1e-5, "ohne Nester: Reste");
+        assert!(hive_factor(&vec![2.0; nest_count()]) > 1.5, "gewachsene Nester: größere Wellen");
     }
 
     #[test]

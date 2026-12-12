@@ -205,7 +205,11 @@ pub fn setup_world(
     // Ein geladener Spielstand bringt seine eigenen HQs und Einheiten mit (save.rs)
     if pending.is_none() {
         // Kolonie gegen die Aliens: keine VAAR-Basis, die Aliens kommen erst mit der Finsternis
-        spawn_start_forces(&mut commands, &kit, !cfg.is_some_and(|c| c.vs_aliens()));
+        let aliens = cfg.is_some_and(|c| c.vs_aliens());
+        spawn_start_forces(&mut commands, &kit, !aliens);
+        if aliens {
+            crate::aliens::spawn_nests(&mut commands, &kit);
+        }
     }
 
     commands.insert_resource(kit);
