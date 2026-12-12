@@ -257,13 +257,34 @@ pub fn wave_size(n: u32, pace: &AiPace) -> usize {
     (2 + 2 * n).min(pace.wave_max.min(pace.army_max).max(2))
 }
 
+/// Testmodus (`?welle=N`): so viele Sekunden vor Welle N geht es los
+pub const WARP_LEAD: f32 = 45.0;
+/// Testmodus: Startgeld obendrauf, damit schnell eine Verteidigung steht (Ferrit, Plasma)
+pub const WARP_BUDGET: [u32; 2] = [1500, 800];
+
 /// Beim Start: Kolonie-Werte anlegen und die Finsternis-Uhr so stellen, dass die erste
-/// Finsternis nach der Aufbauzeit kommt
-pub fn setup_colony(mut commands: Commands, cfg: Res<MatchConfig>, mut eclipse: ResMut<Eclipse>, mut unlocks: ResMut<crate::campaign::Unlocks>) {
+/// Finsternis nach der Aufbauzeit kommt. Im Testmodus (`?welle=N`, nicht beim Laden) steht die
+/// Uhr kurz vor Welle N, und es gibt Startgeld obendrauf.
+pub fn setup_colony(
+    mut commands: Commands,
+    cfg: Res<MatchConfig>,
+    mut eclipse: ResMut<Eclipse>,
+    mut unlocks: ResMut<crate::campaign::Unlocks>,
+    stock: Option<ResMut<Stock>>,
+) {
     let active = cfg.kolonie && cfg.duell.is_none() && cfg.mission == 0;
     commands.insert_resource(Colony::new(active));
     if active {
         eclipse.clock = halkyon::FIRST - BUILD_TIME;
+        if cfg.welle > 0 && !cfg.laden {
+            eclipse.clock = halkyon::start_of(cfg.welle) - WARP_LEAD;
+            if let Some(mut s) = stock {
+                let me = &mut s.0[PLAYER.0 as usize];
+                me[0] += WARP_BUDGET[0];
+                me[1] += WARP_BUDGET[1];
+            }
+            info!("Testmodus: vorgespult bis kurz vor Welle {}", cfg.welle);
+        }
         let own = &mut unlocks.buildings[PLAYER.0 as usize];
         own.extend([BuildingKind::Wohnmodul, BuildingKind::Kraftwerk, BuildingKind::Solarfeld, BuildingKind::Gewaechshaus, BuildingKind::Funkmast, BuildingKind::Labor]);
     }
@@ -699,6 +720,30 @@ mod tests {
         assert!(end_story(&c, 12, false, false).contains("HQ ist gefallen"));
         assert!(end_story(&c, 12, false, false).contains("10 von 10"));
         assert!(end_story(&c, 12, false, true).contains("Schwarm"));
+    }
+
+    #[test]
+    fn test_mode_warps_to_the_chosen_wave() {
+        let mut app = App::new();
+        app.insert_resource(MatchConfig { kolonie: true, welle: 4, ..default() })
+            .init_resource::<Eclipse>()
+            .init_resource::<crate::campaign::Unlocks>()
+            .insert_resource(Stock([[200, 50], [200, 50]]))
+            .add_systems(Update, setup_colony);
+        app.update();
+        let clock = app.world().resource::<Eclipse>().clock;
+        assert_eq!(halkyon::begun(clock), 3, "Welle 4 hat noch nicht begonnen");
+        assert!((halkyon::until_next(clock) - WARP_LEAD).abs() < 0.01);
+        assert_eq!(halkyon::finished(clock), 3, "drei Wellen gelten als überstanden");
+        assert_eq!(app.world().resource::<Stock>().0[0], [200 + WARP_BUDGET[0], 50 + WARP_BUDGET[1]]);
+        // ohne Schalter: normale Aufbauzeit
+        let mut app = App::new();
+        app.insert_resource(MatchConfig { kolonie: true, ..default() })
+            .init_resource::<Eclipse>()
+            .init_resource::<crate::campaign::Unlocks>()
+            .add_systems(Update, setup_colony);
+        app.update();
+        assert_eq!(app.world().resource::<Eclipse>().clock, halkyon::FIRST - BUILD_TIME);
     }
 
     #[test]

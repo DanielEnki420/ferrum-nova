@@ -60,6 +60,11 @@ pub fn shade_at(t: f32) -> f32 {
     }
 }
 
+/// Spielzeit, zu der die Finsternis Nummer `n` (ab 1) beginnt
+pub fn start_of(n: u32) -> f32 {
+    FIRST + n.max(1).saturating_sub(1) as f32 * PERIOD
+}
+
 /// Wie viele Finsternisse bis zur Zeit `t` begonnen haben
 pub fn begun(t: f32) -> u32 {
     if t < FIRST { 0 } else { ((t - FIRST) / PERIOD) as u32 + 1 }

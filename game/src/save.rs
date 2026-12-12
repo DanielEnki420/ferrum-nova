@@ -449,7 +449,7 @@ pub fn delete() {
 
 /// Adresse zum Fortsetzen: Größe und Schwierigkeit kommen aus dem Stand
 pub fn continue_config(d: &SaveData) -> MatchConfig {
-    MatchConfig { difficulty: d.difficulty, size: d.size, size_set: true, autostart: true, kolonie: true, laden: true, mission: 0, duell: None, aliens: d.aliens }
+    MatchConfig { difficulty: d.difficulty, size: d.size, size_set: true, autostart: true, kolonie: true, laden: true, mission: 0, duell: None, aliens: d.aliens, welle: 0 }
 }
 
 // ---------------------------------------------------------------- Spiel

@@ -131,6 +131,8 @@ pub struct MatchConfig {
     pub size_set: bool,
     /// Gegner in der Kolonie: Aliens statt VAAR (aliens.rs), `?gegner=aliens`
     pub aliens: bool,
+    /// Testmodus der Kolonie: direkt bis kurz vor diese Welle vorspulen (1..=10), `?welle=4`
+    pub welle: u32,
 }
 
 impl MatchConfig {
@@ -174,6 +176,10 @@ impl MatchConfig {
         if self.aliens {
             q += "&gegner=aliens";
         }
+        // Testmodus bleibt bei „Nochmal" erhalten, nur in der Kolonie
+        if self.welle > 0 && self.kolonie {
+            q += &format!("&welle={}", self.welle);
+        }
         if let Some((room, key)) = &self.duell {
             q = format!("?duell={room}&k={key}");
         }
@@ -198,6 +204,7 @@ impl MatchConfig {
                 "kolonie" => cfg.kolonie = v != "0",
                 "laden" => cfg.laden = v != "0",
                 "gegner" => cfg.aliens = v == "aliens",
+                "welle" => cfg.welle = v.parse::<u32>().unwrap_or(0).min(crate::colony::GOAL),
                 "karte" => {
                     if let Some(s) = MapSize::ALL.into_iter().find(|s| s.code() == v) {
                         cfg.size = s;
@@ -1234,7 +1241,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false, size_set: false, aliens: false };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false, size_set: false, aliens: false, welle: 0 };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));
