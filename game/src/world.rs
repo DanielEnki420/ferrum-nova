@@ -12,6 +12,7 @@ pub fn setup_world(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut wind_mats: ResMut<Assets<crate::vegetation::WindMaterial>>,
+    pending: Option<Res<crate::save::PendingLoad>>,
 ) {
     let kit = ModelKit::new(&mut meshes, &mut mats);
     commands.insert_resource(FxKit::new(&mut meshes, &mut mats, &mut images));
@@ -200,28 +201,36 @@ pub fn setup_world(
         }
     }
 
-    spawn_start_forces(&mut commands, &kit);
+    // Ein geladener Spielstand bringt seine eigenen HQs und Einheiten mit (save.rs)
+    if pending.is_none() {
+        spawn_start_forces(&mut commands, &kit);
+    }
 
     commands.insert_resource(kit);
 }
 
+/// Hauptquartier einer Seite
+pub fn spawn_hq(commands: &mut Commands, kit: &ModelKit, team: Team, pos: Vec3) -> Entity {
+    let facing = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
+    let hq = commands
+        .spawn((
+            Transform::from_translation(terrain::on_ground(pos)).looking_to(-facing, Vec3::Y),
+            Visibility::default(),
+            team,
+            Health { hp: 3000.0, max: 3000.0 },
+            Building { radius: 4.8 },
+            Hq { queue: Vec::new(), progress: 0.0 },
+            Depot,
+        ))
+        .id();
+    models::build_hq(commands, kit, hq, team);
+    hq
+}
+
 /// Hauptquartiere und Startarmeen beider Seiten
 pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit) {
-    // Hauptquartiere
     for (team, pos) in [(PLAYER, player_hq()), (ENEMY, enemy_hq())] {
-        let facing = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
-        let hq = commands
-            .spawn((
-                Transform::from_translation(terrain::on_ground(pos)).looking_to(-facing, Vec3::Y),
-                Visibility::default(),
-                team,
-                Health { hp: 3000.0, max: 3000.0 },
-                Building { radius: 4.8 },
-                Hq { queue: Vec::new(), progress: 0.0 },
-                Depot,
-            ))
-            .id();
-        models::build_hq(commands, kit, hq, team);
+        spawn_hq(commands, kit, team, pos);
     }
 
     // Startarmeen

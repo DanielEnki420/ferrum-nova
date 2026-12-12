@@ -65,9 +65,10 @@ Anfang ist VAAR deutlich günstiger.
   eigene, größere Karte (etwa 220 × 220 m). Vorher Speicher und Bildrate prüfen, vor allem in
   Safari.
 - **Spielstand:** Eine Kolonie-Partie dauert 45–60 Minuten. Man braucht Speichern und Laden. Der
-  lokale Browser-Speicher (localStorage) reicht dafür nicht, deshalb IndexedDB. Gespeichert werden
-  Gebäude, Einheiten, Vorräte, Kolonie-Werte und die Spielzeit. Die Simulation ist deterministisch,
-  das hilft beim Wiederherstellen.
+  Spielstand ist nur einige KB groß, deshalb reicht localStorage (statt IndexedDB wie zuerst
+  geplant). Gespeichert werden Gebäude, Einheiten, Felder, Vorräte, Statistik, Kolonie-Werte und
+  die Spielzeit; Befehle, Pfade und Nebel nicht. Speichern geht nur zwischen den Wellen (von Hand
+  im Pausemenü und automatisch nach jeder Finsternis), damit Laden keine Welle auflöst.
 - **Nur Einzelspieler.** Das Duell bleibt wie es ist.
 - **Leistung:** Die Kolonie-Werte werden einmal pro Sekunde neu berechnet, nicht in jedem Bild.
 
@@ -79,7 +80,7 @@ Anfang ist VAAR deutlich günstiger.
    Gebäude ohne Arbeiter oder Energie arbeiten langsamer.
 3. **Versorgung und Wachstum:** Gewächshaus, Wachstum und Abwanderung.
 4. **Ziel und Ende:** Funkmast als Siegziel, Wellenzähler, Endbildschirm mit Statistik.
-5. **Speichern und Laden** über IndexedDB.
+5. **Speichern und Laden** (localStorage, `game/src/save.rs`).
 6. **Größere Karte**, wenn die ersten Schritte gut spielbar sind.
 7. **Später:** Labor mit Forschungsbaum, Zufriedenheit, eigene Alien-Fraktion.
 

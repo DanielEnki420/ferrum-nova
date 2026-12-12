@@ -1,0 +1,741 @@
+//! Speichern und Laden im Kolonie-Modus (Schritt 5 im Konzept, docs/konzept-kolonie.md)
+//!
+//! Ein Spielstand hält den logischen Zustand: Gebäude, Einheiten, Rohstofffelder, Vorräte,
+//! Statistik, Kolonie, Finsternis-Uhr und ein paar Werte der Gegner-KI. Befehle, Ziele, Pfade
+//! und der Nebel werden nicht gespeichert: nach dem Laden stehen die Einheiten, Sammler fahren
+//! von selbst wieder zu den Feldern, VAARs Einheiten sammeln sich an ihrem Treffpunkt.
+//!
+//! Gespeichert wird nur zwischen den Wellen, sonst ließe sich eine laufende Welle durch Laden
+//! auflösen: von Hand im Pausemenü und automatisch nach jeder überstandenen Finsternis.
+//! Ein Sieg löscht den Stand; nach einer Niederlage bleibt er, man kann ab der letzten
+//! Finsternis weiterspielen.
+//!
+//! Ablage: im Browser localStorage (ein Stand ist nur einige KB groß, IndexedDB lohnt nicht),
+//! auf dem Rechner eine Datei unter ~/.ferrum-nova. Der vorige gültige Stand bleibt als
+//! Sicherung, eine Prüfsumme erkennt beschädigte Stände.
+
+use bevy::prelude::*;
+
+use crate::ai::AiState;
+use crate::colony::Colony;
+use crate::components::*;
+use crate::construction::{spawn_finished_structure, spawn_structure};
+use crate::frame::{Difficulty, MapSize, MatchConfig, Stats};
+use crate::halkyon::{self, Eclipse};
+use crate::models::ModelKit;
+
+const MAGIC: &[u8; 4] = b"FNK1";
+const VERSION: u8 = 1;
+const KEY: &str = "ferrum-nova-kolonie";
+const BACKUP: &str = "ferrum-nova-kolonie-alt";
+
+const BUILDINGS: [BuildingKind; 11] = [
+    BuildingKind::Raffinerie,
+    BuildingKind::Fabrik,
+    BuildingKind::Geschuetzturm,
+    BuildingKind::Raketenturm,
+    BuildingKind::Mauer,
+    BuildingKind::Tor,
+    BuildingKind::Wohnmodul,
+    BuildingKind::Kraftwerk,
+    BuildingKind::Solarfeld,
+    BuildingKind::Gewaechshaus,
+    BuildingKind::Funkmast,
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedStructure {
+    pub team: Team,
+    pub kind: BuildingKind,
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub hp: f32,
+    /// Baufortschritt, None = fertig
+    pub progress: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedHq {
+    pub team: Team,
+    pub pos: Vec3,
+    pub hp: f32,
+    pub queue: Vec<UnitKind>,
+    pub progress: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedUnit {
+    pub team: Team,
+    pub kind: UnitKind,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub hp: f32,
+    /// Ladung eines Sammlers
+    pub cargo: u32,
+    pub plasma: bool,
+}
+
+/// Ein Spielstand
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SaveData {
+    pub size: MapSize,
+    pub difficulty: Difficulty,
+    pub clock: f32,
+    pub stock: [[u32; 2]; 2],
+    pub time: f32,
+    pub units_built: [u32; 2],
+    pub units_lost: [u32; 2],
+    pub structures_built: [u32; 2],
+    pub structures_lost: [u32; 2],
+    pub gathered: [[u32; 2]; 2],
+    pub colonists: f32,
+    pub max_colonists: f32,
+    pub transmit: f32,
+    pub grow: f32,
+    pub ai_elapsed: f32,
+    pub ai_build_cd: f32,
+    pub scout_leg: u32,
+    /// Rohstofffelder: Lage und Restmenge
+    pub nodes: Vec<(Vec3, u32)>,
+    pub hqs: Vec<SavedHq>,
+    pub structures: Vec<SavedStructure>,
+    pub units: Vec<SavedUnit>,
+}
+
+impl SaveData {
+    /// Überstandene Finsternisse (für den Knopf „Kolonie fortsetzen")
+    pub fn waves(&self) -> u32 {
+        halkyon::finished(self.clock)
+    }
+}
+
+// ---------------------------------------------------------------- Format
+
+#[derive(Default)]
+struct W(Vec<u8>);
+
+impl W {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn f32(&mut self, v: f32) {
+        self.u32(v.to_bits());
+    }
+    fn vec3(&mut self, v: Vec3) {
+        self.f32(v.x);
+        self.f32(v.y);
+        self.f32(v.z);
+    }
+    fn pair(&mut self, v: [u32; 2]) {
+        self.u32(v[0]);
+        self.u32(v[1]);
+    }
+}
+
+struct R<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl R<'_> {
+    fn u8(&mut self) -> Option<u8> {
+        let v = *self.b.get(self.i)?;
+        self.i += 1;
+        Some(v)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let s = self.b.get(self.i..self.i + 4)?;
+        self.i += 4;
+        Some(u32::from_le_bytes(s.try_into().ok()?))
+    }
+    fn f32(&mut self) -> Option<f32> {
+        let v = f32::from_bits(self.u32()?);
+        v.is_finite().then_some(v)
+    }
+    fn vec3(&mut self) -> Option<Vec3> {
+        Some(Vec3::new(self.f32()?, self.f32()?, self.f32()?))
+    }
+    fn pair(&mut self) -> Option<[u32; 2]> {
+        Some([self.u32()?, self.u32()?])
+    }
+    fn team(&mut self) -> Option<Team> {
+        match self.u8()? {
+            0 => Some(PLAYER),
+            1 => Some(ENEMY),
+            _ => None,
+        }
+    }
+    /// Anzahl mit Obergrenze, damit ein kaputter Stand keinen Riesenspeicher anfordert
+    fn count(&mut self) -> Option<usize> {
+        let n = self.u32()? as usize;
+        (n <= 5000).then_some(n)
+    }
+    fn unit_kind(&mut self) -> Option<UnitKind> {
+        UnitKind::ALL.get(self.u8()? as usize).copied()
+    }
+}
+
+fn unit_idx(k: UnitKind) -> u8 {
+    UnitKind::ALL.iter().position(|u| *u == k).unwrap_or(0) as u8
+}
+
+/// FNV-1a, genügt gegen abgeschnittene oder verfälschte Stände
+fn checksum(b: &[u8]) -> u32 {
+    b.iter().fold(0x811c_9dc5u32, |h, x| (h ^ *x as u32).wrapping_mul(0x0100_0193))
+}
+
+pub fn encode(d: &SaveData) -> Vec<u8> {
+    let mut w = W::default();
+    w.0.extend_from_slice(MAGIC);
+    w.u8(VERSION);
+    w.u8(MapSize::ALL.iter().position(|s| *s == d.size).unwrap_or(0) as u8);
+    w.u8(Difficulty::ALL.iter().position(|s| *s == d.difficulty).unwrap_or(1) as u8);
+    w.f32(d.clock);
+    w.pair(d.stock[0]);
+    w.pair(d.stock[1]);
+    w.f32(d.time);
+    for v in [d.units_built, d.units_lost, d.structures_built, d.structures_lost, d.gathered[0], d.gathered[1]] {
+        w.pair(v);
+    }
+    for v in [d.colonists, d.max_colonists, d.transmit, d.grow, d.ai_elapsed, d.ai_build_cd] {
+        w.f32(v);
+    }
+    w.u32(d.scout_leg);
+    w.u32(d.nodes.len() as u32);
+    for (p, a) in &d.nodes {
+        w.vec3(*p);
+        w.u32(*a);
+    }
+    w.u32(d.hqs.len() as u32);
+    for h in &d.hqs {
+        w.u8(h.team.0);
+        w.vec3(h.pos);
+        w.f32(h.hp);
+        w.f32(h.progress);
+        w.u32(h.queue.len() as u32);
+        for k in &h.queue {
+            w.u8(unit_idx(*k));
+        }
+    }
+    w.u32(d.structures.len() as u32);
+    for s in &d.structures {
+        w.u8(s.team.0);
+        w.u8(BUILDINGS.iter().position(|k| *k == s.kind).unwrap_or(0) as u8);
+        w.vec3(s.pos);
+        for v in s.rot.to_array() {
+            w.f32(v);
+        }
+        w.f32(s.hp);
+        w.f32(s.progress.unwrap_or(-1.0));
+    }
+    w.u32(d.units.len() as u32);
+    for u in &d.units {
+        w.u8(u.team.0);
+        w.u8(unit_idx(u.kind));
+        w.vec3(u.pos);
+        w.f32(u.yaw);
+        w.f32(u.hp);
+        w.u32(u.cargo);
+        w.u8(u.plasma as u8);
+    }
+    let sum = checksum(&w.0);
+    w.u32(sum);
+    w.0
+}
+
+pub fn decode(b: &[u8]) -> Option<SaveData> {
+    let body = b.get(..b.len().checked_sub(4)?)?;
+    let sum = u32::from_le_bytes(b.get(body.len()..)?.try_into().ok()?);
+    if sum != checksum(body) || body.get(..4)? != MAGIC {
+        return None;
+    }
+    let mut r = R { b: body, i: 4 };
+    if r.u8()? != VERSION {
+        return None;
+    }
+    let mut d = SaveData {
+        size: *MapSize::ALL.get(r.u8()? as usize)?,
+        difficulty: *Difficulty::ALL.get(r.u8()? as usize)?,
+        clock: r.f32()?,
+        stock: [r.pair()?, r.pair()?],
+        time: r.f32()?,
+        units_built: r.pair()?,
+        units_lost: r.pair()?,
+        structures_built: r.pair()?,
+        structures_lost: r.pair()?,
+        gathered: [r.pair()?, r.pair()?],
+        colonists: r.f32()?,
+        max_colonists: r.f32()?,
+        transmit: r.f32()?,
+        grow: r.f32()?,
+        ai_elapsed: r.f32()?,
+        ai_build_cd: r.f32()?,
+        scout_leg: r.u32()?,
+        ..default()
+    };
+    for _ in 0..r.count()? {
+        d.nodes.push((r.vec3()?, r.u32()?));
+    }
+    for _ in 0..r.count()? {
+        let (team, pos, hp, progress) = (r.team()?, r.vec3()?, r.f32()?, r.f32()?);
+        let mut queue = Vec::new();
+        for _ in 0..r.count()? {
+            queue.push(r.unit_kind()?);
+        }
+        d.hqs.push(SavedHq { team, pos, hp, queue, progress });
+    }
+    for _ in 0..r.count()? {
+        let team = r.team()?;
+        let kind = *BUILDINGS.get(r.u8()? as usize)?;
+        let pos = r.vec3()?;
+        let rot = Quat::from_array([r.f32()?, r.f32()?, r.f32()?, r.f32()?]).normalize();
+        let hp = r.f32()?;
+        let p = r.f32()?;
+        d.structures.push(SavedStructure { team, kind, pos, rot, hp, progress: (p >= 0.0).then_some(p) });
+    }
+    for _ in 0..r.count()? {
+        d.units.push(SavedUnit {
+            team: r.team()?,
+            kind: r.unit_kind()?,
+            pos: r.vec3()?,
+            yaw: r.f32()?,
+            hp: r.f32()?,
+            cargo: r.u32()?,
+            plasma: r.u8()? != 0,
+        });
+    }
+    // ohne eigenes HQ ist der Stand unbrauchbar
+    (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim().as_bytes();
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    s.chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect()
+}
+
+// ---------------------------------------------------------------- Ablage
+
+#[cfg(not(target_arch = "wasm32"))]
+fn file(key: &str) -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(std::path::PathBuf::from(home).join(".ferrum-nova").join(format!("{key}.sav")))
+}
+
+fn store_get(key: &str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::read_to_string(file(key)?).ok()
+    }
+}
+
+fn store_set(key: &str, value: &str) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let s = web_sys::window().and_then(|w| w.local_storage().ok().flatten()).ok_or("kein Speicher")?;
+        s.set_item(key, value).map_err(|e| format!("{e:?}"))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let f = file(key).ok_or("kein Heimatordner")?;
+        if let Some(dir) = f.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(f, value).map_err(|e| e.to_string())
+    }
+}
+
+fn store_remove(key: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = s.remove_item(key);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(f) = file(key) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+fn read(key: &str) -> Option<SaveData> {
+    decode(&unhex(&store_get(key)?)?)
+}
+
+/// Gültiger Spielstand, sonst die Sicherung
+pub fn load() -> Option<SaveData> {
+    read(KEY).or_else(|| read(BACKUP))
+}
+
+/// Schreibt den Stand; der bisherige gültige Stand wird zur Sicherung
+pub fn store(d: &SaveData) -> Result<(), String> {
+    if let Some(old) = store_get(KEY).filter(|s| unhex(s).and_then(|b| decode(&b)).is_some()) {
+        let _ = store_set(BACKUP, &old);
+    }
+    store_set(KEY, &hex(&encode(d)))
+}
+
+pub fn delete() {
+    store_remove(KEY);
+    store_remove(BACKUP);
+}
+
+/// Adresse zum Fortsetzen: Größe und Schwierigkeit kommen aus dem Stand
+pub fn continue_config(d: &SaveData) -> MatchConfig {
+    MatchConfig { difficulty: d.difficulty, size: d.size, autostart: true, kolonie: true, laden: true, mission: 0, duell: None }
+}
+
+// ---------------------------------------------------------------- Spiel
+
+/// Gespeichert werden darf nur zwischen den Wellen
+pub fn can_save(ai: &AiState, clock: f32) -> bool {
+    ai.wave.is_none() && halkyon::begun(clock) == halkyon::finished(clock)
+}
+
+/// Pausemenü: Knopf „Speichern" gedrückt (frame.rs)
+#[derive(Resource)]
+pub struct SaveWanted;
+
+/// Stand, der beim Start geladen wird (vor `world::setup_world` gelesen, das dann keine
+/// Startarmeen baut)
+#[derive(Resource)]
+pub struct PendingLoad(pub SaveData);
+
+/// Hinweiszeile im Pausemenü
+#[derive(Component)]
+pub struct SaveStatus;
+
+/// Läuft vor `world::setup_world`: Stand lesen, wenn die Adresse `laden=1` verlangt
+pub fn prepare_load(mut commands: Commands, cfg: Res<MatchConfig>) {
+    if !(cfg.kolonie && cfg.laden) {
+        return;
+    }
+    // Die Welt wird in der Kartengröße der Adresse gebaut; ein Stand anderer Größe passt nicht
+    if let Some(d) = load().filter(|d| d.size.scale() == map_scale()) {
+        commands.insert_resource(PendingLoad(d));
+    }
+}
+
+/// Baut die gespeicherte Partie auf (nach `world::setup_world` und `colony::setup_colony`)
+#[allow(clippy::too_many_arguments)]
+pub fn apply_load(
+    mut commands: Commands,
+    pending: Option<Res<PendingLoad>>,
+    kit: Res<ModelKit>,
+    mut nodes: Query<(&Transform, &mut ResourceNode)>,
+    colony: Option<ResMut<Colony>>,
+    mut stock: ResMut<Stock>,
+    mut stats: ResMut<Stats>,
+    mut ai: ResMut<AiState>,
+    mut eclipse: ResMut<Eclipse>,
+) {
+    let Some(p) = pending else { return };
+    let d = &p.0;
+    commands.remove_resource::<PendingLoad>();
+    for (t, mut n) in &mut nodes {
+        let here = t.translation;
+        n.amount = d.nodes.iter().find(|(p, _)| p.xz().distance(here.xz()) < 1.0).map_or(0, |(_, a)| (*a).min(n.max));
+    }
+    for h in &d.hqs {
+        let e = crate::world::spawn_hq(&mut commands, &kit, h.team, h.pos);
+        commands.entity(e).insert((Health { hp: h.hp, max: 3000.0 }, Hq { queue: h.queue.clone(), progress: h.progress }));
+    }
+    for s in &d.structures {
+        let e = match s.progress {
+            None => spawn_finished_structure(&mut commands, &kit, s.team, s.kind, s.pos, Some(s.rot)),
+            Some(p) => {
+                let e = spawn_structure(&mut commands, &kit, s.team, s.kind, s.pos, Some(s.rot));
+                commands.entity(e).insert(Construction { progress: p, dust: 0.0 });
+                e
+            }
+        };
+        commands.entity(e).insert(Health { hp: s.hp, max: s.kind.hp() });
+    }
+    for u in &d.units {
+        let e = crate::world::spawn_unit(&mut commands, &kit, u.team, u.kind, u.pos);
+        let ground = crate::terrain::on_ground(u.pos);
+        let mut ec = commands.entity(e);
+        ec.insert((Transform::from_translation(ground).with_rotation(Quat::from_rotation_y(u.yaw)), Heading(u.yaw)));
+        let max = match u.kind {
+            UnitKind::Sammler => 160.0,
+            UnitKind::Panzer => 220.0,
+            UnitKind::Werfer => 140.0,
+            UnitKind::Spaeher => 110.0,
+            UnitKind::Bollwerk => 520.0,
+            UnitKind::Haubitze => 150.0,
+        };
+        ec.insert(Health { hp: u.hp, max });
+        if u.kind == UnitKind::Sammler {
+            let kind = if u.plasma { ResKind::Plasma } else { ResKind::Ferrit };
+            // mit Ladung fährt der Sammler erst zum Lager, sonst sucht er sich ein Feld
+            let state = if u.cargo > 0 { HarvestState::Returning } else { HarvestState::Idle };
+            ec.insert(Harvester { state, node: None, cargo: u.cargo, cargo_kind: kind });
+        }
+    }
+    stock.0 = d.stock;
+    *stats = Stats {
+        time: d.time,
+        units_built: d.units_built,
+        units_lost: d.units_lost,
+        structures_built: d.structures_built,
+        structures_lost: d.structures_lost,
+        gathered: d.gathered,
+        ..default()
+    };
+    if let Some(mut c) = colony {
+        c.colonists = d.colonists;
+        c.max_colonists = d.max_colonists;
+        c.transmit = d.transmit;
+        c.grow = d.grow;
+    }
+    ai.elapsed = d.ai_elapsed;
+    ai.build_cd = d.ai_build_cd;
+    ai.scout_leg = d.scout_leg as usize;
+    eclipse.clock = d.clock;
+    eclipse.shade = halkyon::shade_at(d.clock);
+}
+
+type SaveQueries<'w, 's> = (
+    Query<'w, 's, (&'static Transform, &'static ResourceNode)>,
+    Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Hq)>,
+    Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Structure, Option<&'static Construction>)>,
+    Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Unit, &'static Heading, Option<&'static Harvester>)>,
+);
+
+/// Knöpfe: „Speichern" nur in der Kolonie, „Kolonie fortsetzen" nur mit gültigem Stand
+pub fn setup_save_ui(
+    cfg: Res<MatchConfig>,
+    mut colony_only: Query<&mut Node, (With<crate::frame::ColonyOnly>, Without<crate::frame::ContinueOnly>)>,
+    mut continue_only: Query<&mut Node, (With<crate::frame::ContinueOnly>, Without<crate::frame::ColonyOnly>)>,
+    mut status: Query<&mut Text, With<SaveStatus>>,
+) {
+    let show = |on: bool| if on { Display::Flex } else { Display::None };
+    for mut n in &mut colony_only {
+        n.display = show(cfg.kolonie);
+    }
+    let saved = if cfg.duell.is_none() { load() } else { None };
+    for mut n in &mut continue_only {
+        n.display = show(saved.is_some());
+    }
+    if let Some(d) = saved.filter(|_| cfg.kolonie) {
+        for mut t in &mut status {
+            **t = format!("Letzter Stand: {} Wellen überstanden.", d.waves());
+        }
+    }
+}
+
+/// Hält den aktuellen Zustand fest
+#[allow(clippy::too_many_arguments)]
+fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, c: &Colony, ai: &AiState, q: &SaveQueries) -> SaveData {
+    let alive = |h: &Health| h.hp > 0.0;
+    SaveData {
+        size: cfg.size,
+        difficulty: cfg.difficulty,
+        clock: eclipse.clock,
+        stock: stock.0,
+        time: stats.time,
+        units_built: stats.units_built,
+        units_lost: stats.units_lost,
+        structures_built: stats.structures_built,
+        structures_lost: stats.structures_lost,
+        gathered: stats.gathered,
+        colonists: c.colonists,
+        max_colonists: c.max_colonists,
+        transmit: c.transmit,
+        grow: c.grow,
+        ai_elapsed: ai.elapsed,
+        ai_build_cd: ai.build_cd,
+        scout_leg: ai.scout_leg as u32,
+        nodes: q.0.iter().map(|(t, n)| (t.translation, n.amount)).collect(),
+        hqs: q
+            .1
+            .iter()
+            .filter(|(_, _, h, _)| alive(h))
+            .map(|(t, team, h, hq)| SavedHq { team: *team, pos: t.translation, hp: h.hp, queue: hq.queue.clone(), progress: hq.progress })
+            .collect(),
+        structures: q
+            .2
+            .iter()
+            .filter(|(_, _, h, _, _)| alive(h))
+            .map(|(t, team, h, s, c)| SavedStructure { team: *team, kind: s.0, pos: t.translation, rot: t.rotation, hp: h.hp, progress: c.map(|c| c.progress) })
+            .collect(),
+        units: q
+            .3
+            .iter()
+            .filter(|(_, _, h, _, _, _)| alive(h))
+            .map(|(t, team, h, u, head, harv)| SavedUnit {
+                team: *team,
+                kind: u.kind,
+                pos: t.translation,
+                yaw: head.0,
+                hp: h.hp,
+                cargo: harv.map_or(0, |h| h.cargo),
+                plasma: harv.is_some_and(|h| h.cargo_kind == ResKind::Plasma),
+            })
+            .collect(),
+    }
+}
+
+/// Speichert auf Wunsch (Pausemenü) und nach jeder überstandenen Finsternis; ein Sieg löscht
+/// den Stand.
+#[allow(clippy::too_many_arguments)]
+pub fn save_game(
+    mut commands: Commands,
+    wanted: Option<Res<SaveWanted>>,
+    cfg: Res<MatchConfig>,
+    colony: Option<Res<Colony>>,
+    (eclipse, ai, outcome, stock, stats): (Res<Eclipse>, Res<AiState>, Res<Outcome>, Res<Stock>, Res<Stats>),
+    q: SaveQueries,
+    mut status: Query<&mut Text, With<SaveStatus>>,
+    mut last_auto: Local<Option<u32>>,
+    mut won: Local<bool>,
+) {
+    let manual = wanted.is_some();
+    if manual {
+        commands.remove_resource::<SaveWanted>();
+    }
+    let Some(c) = colony.filter(|c| c.active) else { return };
+    if *outcome == Outcome::Won {
+        if !*won {
+            *won = true;
+            delete();
+        }
+        return;
+    }
+    if *outcome != Outcome::Running {
+        return;
+    }
+    let done = halkyon::finished(eclipse.clock);
+    // beim Start (auch nach dem Laden) nicht gleich speichern
+    let last = *last_auto.get_or_insert(done);
+    let ok = can_save(&ai, eclipse.clock);
+    let auto = done > last && ok;
+    if !manual && !auto {
+        return;
+    }
+    let msg = if !ok {
+        "Speichern geht nur zwischen den Wellen.".to_string()
+    } else {
+        match store(&snapshot(&cfg, &eclipse, &stock, &stats, &c, &ai, &q)) {
+            Ok(()) => {
+                *last_auto = Some(done);
+                format!("Gespeichert ({} von {} Wellen überstanden).{}", done.min(c.goal), c.goal, if auto { " Automatisch nach der Finsternis." } else { "" })
+            }
+            Err(e) => {
+                warn!("Speichern fehlgeschlagen: {e}");
+                *last_auto = Some(done);
+                "Speichern fehlgeschlagen (Speicher des Browsers voll oder gesperrt).".to_string()
+            }
+        }
+    };
+    for mut t in &mut status {
+        **t = msg.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> SaveData {
+        SaveData {
+            size: MapSize::Gross,
+            difficulty: Difficulty::Schwer,
+            clock: 1234.5,
+            stock: [[810, 220], [400, 90]],
+            time: 1500.0,
+            units_built: [12, 30],
+            units_lost: [4, 28],
+            structures_built: [20, 9],
+            structures_lost: [1, 3],
+            gathered: [[5000, 900], [3000, 400]],
+            colonists: 37.0,
+            max_colonists: 41.0,
+            transmit: 0.25,
+            grow: 3.5,
+            ai_elapsed: 1490.0,
+            ai_build_cd: 7.0,
+            scout_leg: 5,
+            nodes: vec![(Vec3::new(-28.0, 0.4, 50.0), 1200), (Vec3::ZERO, 0)],
+            hqs: vec![
+                SavedHq { team: PLAYER, pos: Vec3::new(-60.0, 0.0, 60.0), hp: 2500.0, queue: vec![UnitKind::Panzer, UnitKind::Sammler], progress: 3.0 },
+                SavedHq { team: ENEMY, pos: Vec3::new(60.0, 0.0, -60.0), hp: 3000.0, queue: vec![], progress: 0.0 },
+            ],
+            structures: BUILDINGS
+                .iter()
+                .enumerate()
+                .map(|(i, k)| SavedStructure {
+                    team: if i % 2 == 0 { PLAYER } else { ENEMY },
+                    kind: *k,
+                    pos: Vec3::new(i as f32, 0.5, -(i as f32)),
+                    rot: Quat::from_rotation_y(i as f32 * 0.3),
+                    hp: 100.0 + i as f32,
+                    progress: (i % 3 == 0).then_some(0.4),
+                })
+                .collect(),
+            units: UnitKind::ALL
+                .iter()
+                .map(|k| SavedUnit { team: PLAYER, kind: *k, pos: Vec3::new(1.0, 2.0, 3.0), yaw: 0.7, hp: 80.0, cargo: 12, plasma: true })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn save_roundtrip_keeps_everything() {
+        let d = sample();
+        let back = decode(&unhex(&hex(&encode(&d))).unwrap()).expect("Stand lesbar");
+        // Quaternionen werden beim Lesen normiert: auf Rundung vergleichen
+        for (a, b) in d.structures.iter().zip(&back.structures) {
+            assert!(a.rot.angle_between(b.rot) < 1e-4);
+        }
+        let strip = |mut d: SaveData| {
+            d.structures.iter_mut().for_each(|s| s.rot = Quat::IDENTITY);
+            d
+        };
+        assert_eq!(strip(back), strip(d));
+    }
+
+    #[test]
+    fn damaged_saves_are_rejected() {
+        let b = encode(&sample());
+        assert!(decode(&b).is_some());
+        // ein verändertes Byte, abgeschnitten, leer, andere Version
+        let mut bad = b.clone();
+        bad[40] ^= 1;
+        assert!(decode(&bad).is_none());
+        assert!(decode(&b[..b.len() - 9]).is_none());
+        assert!(decode(&[]).is_none());
+        assert!(unhex("abc").is_none());
+        let mut d = sample();
+        d.hqs.retain(|h| h.team != PLAYER);
+        assert!(decode(&encode(&d)).is_none(), "ohne eigenes HQ kein Stand");
+    }
+
+    #[test]
+    fn saving_only_between_waves() {
+        let mut ai = AiState::default();
+        let day = halkyon::FIRST - 10.0;
+        assert!(can_save(&ai, day));
+        assert!(!can_save(&ai, halkyon::FIRST + 5.0), "nicht während der Finsternis");
+        assert!(can_save(&ai, halkyon::FIRST + halkyon::LENGTH + 5.0));
+        ai.wave = Some(crate::ai::Wave { members: vec![], phase: crate::ai::WavePhase::Gather, target: Vec3::ZERO, start_value: 0.0, timer: 0.0 });
+        assert!(!can_save(&ai, day), "nicht während einer Welle");
+    }
+
+    #[test]
+    fn continue_uses_size_and_difficulty_of_the_save() {
+        let c = continue_config(&sample());
+        assert_eq!((c.size, c.difficulty, c.kolonie, c.laden, c.autostart), (MapSize::Gross, Difficulty::Schwer, true, true, true));
+    }
+}

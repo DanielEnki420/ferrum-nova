@@ -124,6 +124,8 @@ pub struct MatchConfig {
     pub kolonie: bool,
     /// Kartengröße, `?karte=klein|mittel|gross`
     pub size: MapSize,
+    /// Kolonie: gespeicherten Stand laden (save.rs), `?laden=1`
+    pub laden: bool,
 }
 
 impl MatchConfig {
@@ -147,6 +149,9 @@ impl MatchConfig {
         if self.kolonie {
             q += "&kolonie=1";
         }
+        if self.laden {
+            q += "&laden=1";
+        }
         if let Some((room, key)) = &self.duell {
             q = format!("?duell={room}&k={key}");
         }
@@ -169,6 +174,7 @@ impl MatchConfig {
                 "m" => cfg.mission = v.parse().unwrap_or(0),
                 "auto" => cfg.autostart = v != "0",
                 "kolonie" => cfg.kolonie = v != "0",
+                "laden" => cfg.laden = v != "0",
                 "karte" => {
                     if let Some(s) = MapSize::ALL.into_iter().find(|s| s.code() == v) {
                         cfg.size = s;
@@ -187,6 +193,7 @@ impl MatchConfig {
             cfg.autostart = false;
             cfg.kolonie = false;
         }
+        cfg.laden &= cfg.kolonie;
         cfg
     }
 
@@ -302,7 +309,7 @@ pub struct Stats {
     pub structures_built: [u32; 2],
     pub structures_lost: [u32; 2],
     pub gathered: [[u32; 2]; 2],
-    started: bool,
+    pub(crate) started: bool,
 }
 
 /// Zählt mit: neue Einheiten, fertige Gebäude, Verluste. Läuft direkt vor `units::deaths`.
@@ -360,6 +367,10 @@ pub enum FrameButton {
     Size(MapSize),
     Help,
     Resume,
+    /// Kolonie: Spielstand speichern (Pausemenü)
+    SaveGame,
+    /// Kolonie: gespeicherte Partie fortsetzen (Hauptmenü)
+    Continue,
     Again,
     Menu,
     Sound,
@@ -422,6 +433,12 @@ pub struct ToggleCaption(FrameButton);
 
 #[derive(Component)]
 pub struct MenuPanel;
+/// nur im Kolonie-Modus sichtbar (Speichern im Pausemenü)
+#[derive(Component)]
+pub struct ColonyOnly;
+/// nur sichtbar, wenn ein Kolonie-Spielstand vorliegt
+#[derive(Component)]
+pub struct ContinueOnly;
 #[derive(Component)]
 pub struct PausePanel;
 #[derive(Component)]
@@ -589,6 +606,7 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
             button(FrameButton::Start, "Gefecht starten", 280.0),
             button(FrameButton::Campaign, "Kampagne", 280.0),
             button(FrameButton::Colony, "Kolonie", 280.0),
+            (button(FrameButton::Continue, "Kolonie fortsetzen", 280.0), ContinueOnly),
             button(FrameButton::CreateDuel, "Duell erstellen", 280.0),
             (text("Schwierigkeit", 14.0, DIM), Node { margin: UiRect::top(px(16)), ..default() }),
             (
@@ -624,6 +642,8 @@ pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
             button(FrameButton::Resume, "Weiter  [P]", 260.0),
             (text("Das Duell läuft weiter.", 13.0, DIM), DuelOnly),
             button(FrameButton::Help, "Steuerung", 260.0),
+            (button(FrameButton::SaveGame, "Speichern", 260.0), ColonyOnly),
+            (text("", 13.0, DIM), crate::save::SaveStatus, ColonyOnly, TextLayout::justify(Justify::Center), Node { max_width: px(300), ..default() }),
             (button(FrameButton::Again, "Neu beginnen", 260.0), SoloOnly),
             (button(FrameButton::Surrender, "Aufgeben", 260.0), DuelOnly),
             button(FrameButton::Menu, "Hauptmenü", 260.0),
@@ -858,9 +878,15 @@ pub fn frame_buttons(
             help.0 = false;
             *phase = Phase::Playing;
         }
-        FrameButton::Again => relaunch(&MatchConfig { autostart: true, ..cfg.clone() }),
-        FrameButton::Menu => relaunch(&MatchConfig { autostart: false, mission: 0, duell: None, kolonie: false, ..cfg.clone() }),
-        FrameButton::Colony => relaunch(&MatchConfig { autostart: true, mission: 0, duell: None, kolonie: true, ..cfg.clone() }),
+        FrameButton::Again => relaunch(&MatchConfig { autostart: true, laden: false, ..cfg.clone() }),
+        FrameButton::Menu => relaunch(&MatchConfig { autostart: false, mission: 0, duell: None, kolonie: false, laden: false, ..cfg.clone() }),
+        FrameButton::Colony => relaunch(&MatchConfig { autostart: true, mission: 0, duell: None, kolonie: true, laden: false, ..cfg.clone() }),
+        FrameButton::SaveGame => commands.insert_resource(crate::save::SaveWanted),
+        FrameButton::Continue => {
+            if let Some(d) = crate::save::load() {
+                relaunch(&crate::save::continue_config(&d));
+            }
+        }
         FrameButton::Sound => prefs.sfx = !prefs.sfx,
         FrameButton::Music => prefs.music = !prefs.music,
         FrameButton::Era => *era = era.next(),
@@ -1157,7 +1183,7 @@ mod tests {
 
     #[test]
     fn config_roundtrips_through_the_address() {
-        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein };
+        let cfg = MatchConfig { difficulty: Difficulty::Schwer, mission: 2, autostart: true, duell: None, kolonie: false, size: MapSize::Klein, laden: false };
         let q = cfg.query();
         assert_eq!(q, "?d=schwer&m=2&auto=1");
         let back = MatchConfig::parse(q.trim_start_matches('?').split('&'));

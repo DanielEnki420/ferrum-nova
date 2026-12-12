@@ -34,6 +34,7 @@ mod vaar;
 mod vegetation;
 mod vehicles;
 mod world;
+mod save;
 #[cfg(test)]
 mod sim_tests;
 
@@ -115,6 +116,8 @@ fn main() {
         .add_systems(Startup, fog::setup_fog.before(world::setup_world).before(vegetation::setup_vegetation))
         .add_systems(Startup, (world::setup_world, input::setup_camera, hud::setup_hud, hud::setup_perf, minimap::setup_minimap, splat::load_terrain_textures, vegetation::setup_vegetation, atmo::setup_atmo, frame::setup_frame, frame::autostart, audio::setup_audio))
         .add_systems(Startup, (colony::setup_colony, colony::setup_colony_hud.after(hud::setup_hud)))
+        // Spielstand: vor dem Weltaufbau lesen, danach aufbauen (save.rs)
+        .add_systems(Startup, (save::prepare_load.before(world::setup_world), save::apply_load.after(world::setup_world).after(colony::setup_colony).after(frame::autostart), save::setup_save_ui.after(frame::setup_frame)))
         .add_systems(Update, colony::update_colony_hud)
         .add_systems(Startup, (campaign::setup_mission.after(world::setup_world), campaign::setup_mission_hud.after(hud::setup_hud), halkyon::setup_eclipse_hud.after(hud::setup_hud), vaar::setup_vaar_hud.after(hud::setup_hud)))
         // Eingabe: erzeugt Befehle (net::cmd::Outbox), danach rechnet der Takt die Ticks
@@ -153,6 +156,7 @@ fn main() {
                 hud::build_buttons.run_if(frame::playing),
                 frame::pause_keys.before(construction::placement_input),
                 (frame::frame_buttons, frame::update_frame, frame::duel_flow),
+                save::save_game.after(frame::frame_buttons),
                 frame::menu_camera,
                 campaign::enforce_unlocks,
                 frame::hide_loading,
