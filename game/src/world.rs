@@ -284,6 +284,7 @@ pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: Uni
             node: None,
             cargo: 0,
             cargo_kind: ResKind::Ferrit,
+            auto: false,
         });
     }
     e.insert(Motion { prev: pos, ..default() });

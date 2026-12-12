@@ -354,6 +354,7 @@ pub fn apply_cmds(
                 for m in members(&list).iter().filter(|m| m.harvester) {
                     if let Ok(mut h) = harvesters.get_mut(m.e) {
                         h.node = Some(n);
+                        h.auto = false;
                         h.state = HarvestState::ToNode;
                     }
                     clear_orders(&mut commands.entity(m.e));

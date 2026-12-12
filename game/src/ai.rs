@@ -537,6 +537,7 @@ pub fn enemy_ai(
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((ne, _)) = best {
             h.node = Some(ne);
+            h.auto = false;
             h.state = HarvestState::ToNode;
         }
     }

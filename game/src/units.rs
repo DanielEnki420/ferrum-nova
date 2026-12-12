@@ -457,14 +457,20 @@ pub fn harvest(
                         continue;
                     }
                     let penalty = if n.kind == want { 0.0 } else { 35.0 };
-                    let d = flat(nt.translation).distance(me) + penalty;
+                    // beim bisherigen Feld bleiben, solange es nicht klar schlechter ist
+                    let stay = if h.node == Some(ne) { 10.0 } else { 0.0 };
+                    let d = flat(nt.translation).distance(me) + penalty - stay;
                     if best.is_none_or(|(_, bd)| d < bd) {
                         best = Some((ne, d));
                     }
                 }
-                if let Some((ne, _)) = best {
-                    h.node = Some(ne);
-                    h.state = HarvestState::ToNode;
+                match best {
+                    Some((ne, _)) => {
+                        h.node = Some(ne);
+                        h.auto = true;
+                        h.state = HarvestState::ToNode;
+                    }
+                    None => h.node = None,
                 }
             }
             HarvestState::ToNode => {
@@ -523,7 +529,8 @@ pub fn harvest(
                     }
                     h.cargo = 0;
                     commands.entity(e).remove::<MoveTo>();
-                    h.state = if h.node.is_some() { HarvestState::ToNode } else { HarvestState::Idle };
+                    // selbst gewähltes Feld: neu entscheiden (knapperer Rohstoff), befohlenes behalten
+                    h.state = if h.node.is_some() && !h.auto { HarvestState::ToNode } else { HarvestState::Idle };
                 } else {
                     commands.entity(e).insert(MoveTo(dp));
                 }
@@ -724,7 +731,7 @@ pub fn production(
             match (kind, rally) {
                 // Sammler mit Sammelpunkt auf einem Feld bauen dort ab
                 (UnitKind::Sammler, Some(Rally { node: Some(node), .. })) => {
-                    commands.entity(e).insert(Harvester { state: HarvestState::ToNode, node: Some(*node), cargo: 0, cargo_kind: ResKind::Ferrit });
+                    commands.entity(e).insert(Harvester { state: HarvestState::ToNode, node: Some(*node), cargo: 0, cargo_kind: ResKind::Ferrit, auto: false });
                 }
                 (UnitKind::Sammler, _) => {}
                 (_, Some(r)) => {

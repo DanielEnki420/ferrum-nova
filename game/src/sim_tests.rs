@@ -75,7 +75,7 @@ fn sammler_unloads_at_refinery() {
             Health { hp: 160.0, max: 160.0 },
             Unit { kind: UnitKind::Sammler, speed: 7.0, radius: 1.3 },
             Heading(0.0),
-            Harvester { state: HarvestState::Returning, node: None, cargo: HARVEST_LOAD, cargo_kind: ResKind::Ferrit },
+            Harvester { state: HarvestState::Returning, node: None, cargo: HARVEST_LOAD, cargo_kind: ResKind::Ferrit, auto: false },
         ))
         .id();
 
@@ -98,6 +98,40 @@ fn sammler_unloads_at_refinery() {
     assert!(flat(pos).distance(flat(refinery_pos)) < 8.0, "Sammler hat nicht an der Raffinerie abgeladen ({pos})");
 }
 
+/// Ein Sammler, der sein Feld selbst gewählt hat, entscheidet nach dem Abladen neu: Fehlt Ferrit,
+/// wechselt er vom Plasma zum Ferrit. Ein befohlenes Feld behält er.
+#[test]
+fn sammler_switches_to_the_scarce_resource_after_unloading() {
+    let run = |auto: bool| {
+        let mut app = app();
+        // reichlich Plasma, kein Ferrit: Ferrit ist der knappere Rohstoff
+        app.insert_resource(Stock([[0, 900], [0, 0]]));
+        app.add_systems(Update, harvest);
+        spawn_hq(&mut app, PLAYER, player_hq());
+        spawn_fields(&mut app);
+        let plasma = {
+            let mut q = app.world_mut().query::<(Entity, &ResourceNode)>();
+            q.iter(app.world()).find(|(_, n)| n.kind == ResKind::Plasma).map(|(e, _)| e).unwrap()
+        };
+        let sammler = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(terrain::on_ground(player_hq() + Vec3::new(4.0, 0.0, -4.0))),
+                PLAYER,
+                Harvester { state: HarvestState::Returning, node: Some(plasma), cargo: HARVEST_LOAD, cargo_kind: ResKind::Plasma, auto },
+            ))
+            .id();
+        // abladen, dann neu wählen
+        for _ in 0..3 {
+            app.update();
+        }
+        let node = app.world().get::<Harvester>(sammler).unwrap().node.expect("hat ein Feld");
+        app.world().get::<ResourceNode>(node).unwrap().kind
+    };
+    assert_eq!(run(true), ResKind::Ferrit, "selbst gewählt: wechselt zum knappen Ferrit");
+    assert_eq!(run(false), ResKind::Plasma, "befohlen: bleibt am Plasma");
+}
+
 /// Eine Raffinerie im Bau nimmt noch nichts an: dann geht es zum HQ
 #[test]
 fn unfinished_refinery_is_ignored() {
@@ -118,7 +152,7 @@ fn unfinished_refinery_is_ignored() {
         .spawn((
             Transform::from_translation(Vec3::new(-17.0, 0.0, 17.0)),
             PLAYER,
-            Harvester { state: HarvestState::Returning, node: None, cargo: HARVEST_LOAD, cargo_kind: ResKind::Ferrit },
+            Harvester { state: HarvestState::Returning, node: None, cargo: HARVEST_LOAD, cargo_kind: ResKind::Ferrit, auto: false },
         ))
         .id();
     app.update();
@@ -236,7 +270,7 @@ fn unit(app: &mut App, team: Team, kind: UnitKind, pos: Vec3, hp_frac: f32) -> E
         Heading(0.0),
     ));
     if kind == UnitKind::Sammler {
-        e.insert(Harvester { state: HarvestState::Idle, node: None, cargo: 0, cargo_kind: ResKind::Ferrit });
+        e.insert(Harvester { state: HarvestState::Idle, node: None, cargo: 0, cargo_kind: ResKind::Ferrit, auto: false });
     } else {
         e.insert(Weapon { range, damage: 10.0, cooldown: 1.0, timer: 0.0, projectile_speed: 30.0, rocket: false, splash: 0.0, arc: 0.0 });
     }

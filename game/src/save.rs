@@ -509,7 +509,7 @@ pub fn apply_load(
             let kind = if u.plasma { ResKind::Plasma } else { ResKind::Ferrit };
             // mit Ladung fährt der Sammler erst zum Lager, sonst sucht er sich ein Feld
             let state = if u.cargo > 0 { HarvestState::Returning } else { HarvestState::Idle };
-            ec.insert(Harvester { state, node: None, cargo: u.cargo, cargo_kind: kind });
+            ec.insert(Harvester { state, node: None, cargo: u.cargo, cargo_kind: kind, auto: false });
         }
     }
     stock.0 = d.stock;

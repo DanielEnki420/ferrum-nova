@@ -479,6 +479,9 @@ pub struct Harvester {
     pub node: Option<Entity>,
     pub cargo: u32,
     pub cargo_kind: ResKind,
+    /// Feld selbst gewählt (nicht befohlen): nach jedem Abladen neu wählen, damit der knappere
+    /// Rohstoff Vorrang bekommt
+    pub auto: bool,
 }
 
 pub const HARVEST_LOAD: u32 = 20;
