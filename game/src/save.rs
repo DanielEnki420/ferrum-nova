@@ -26,8 +26,8 @@ use crate::models::ModelKit;
 use crate::research::{Research, Tech};
 
 const MAGIC: &[u8; 4] = b"FNK1";
-/// 2: mit Forschung (research.rs); Stände der Version 1 bleiben lesbar
-const VERSION: u8 = 2;
+/// 2: mit Forschung (research.rs), 3: mit Zufriedenheit; ältere Stände bleiben lesbar
+const VERSION: u8 = 3;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
@@ -106,6 +106,9 @@ pub struct SaveData {
     /// Forschung: erledigt und laufend
     pub research_done: Vec<Tech>,
     pub research_current: Option<(Tech, f32)>,
+    /// Zufriedenheit und Trauer (colony.rs)
+    pub mood: f32,
+    pub grief: f32,
 }
 
 impl SaveData {
@@ -259,6 +262,8 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
         }
         None => w.u8(0),
     }
+    w.f32(d.mood);
+    w.f32(d.grief);
     let sum = checksum(&w.0);
     w.u32(sum);
     w.0
@@ -335,6 +340,7 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
             d.research_current = Some((tech(&mut r)?, r.f32()?.clamp(0.0, 1.0)));
         }
     }
+    (d.mood, d.grief) = if version >= 3 { (r.f32()?.clamp(0.0, 100.0), r.f32()?.max(0.0)) } else { (crate::colony::START_MOOD, 0.0) };
     // ohne eigenes HQ ist der Stand unbrauchbar
     (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
 }
@@ -527,6 +533,10 @@ pub fn apply_load(
         c.max_colonists = d.max_colonists;
         c.transmit = d.transmit;
         c.grow = d.grow;
+        c.mood = d.mood;
+        c.grief = d.grief;
+        // schon bekannte Verluste nicht noch einmal betrauern
+        c.losses_seen = d.structures_lost[PLAYER.0 as usize] * 3 + d.units_lost[PLAYER.0 as usize];
     }
     ai.elapsed = d.ai_elapsed;
     ai.build_cd = d.ai_build_cd;
@@ -618,6 +628,8 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
             .collect(),
         research_done: research.map(|r| r.done.clone()).unwrap_or_default(),
         research_current: research.and_then(|r| r.current),
+        mood: c.mood,
+        grief: c.grief,
     }
 }
 
@@ -725,6 +737,8 @@ mod tests {
                 .collect(),
             research_done: vec![Tech::Solarzellen, Tech::Funkverstaerker],
             research_current: Some((Tech::Fertigbau, 0.5)),
+            mood: 72.5,
+            grief: 4.0,
         }
     }
 
@@ -749,8 +763,9 @@ mod tests {
         let mut d = sample();
         d.research_done.clear();
         d.research_current = None;
+        (d.mood, d.grief) = (crate::colony::START_MOOD, 0.0);
         let mut b = encode(&d);
-        b.truncate(b.len() - 4 - 5); // Prüfsumme und leeren Forschungsteil (4 + 1 Byte) weg
+        b.truncate(b.len() - 4 - 8 - 5); // Prüfsumme, Zufriedenheit (8) und leeren Forschungsteil (5) weg
         b[4] = 1;
         let sum = checksum(&b);
         b.extend_from_slice(&sum.to_le_bytes());

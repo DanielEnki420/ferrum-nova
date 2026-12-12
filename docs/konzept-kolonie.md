@@ -85,7 +85,9 @@ Anfang ist VAAR deutlich günstiger.
    (280 m). Die Kolonie spielt ohne eigene Wahl auf Mittel. Groß mit 150 Gebäuden und 130
    Einheiten aus einem Spielstand läuft im Browser.
 7. **Später:** Labor mit Forschungsbaum (erledigt, `game/src/research.rs`: sechs Vorhaben,
-   zwei davon mit Voraussetzung), Zufriedenheit, eigene Alien-Fraktion.
+   zwei davon mit Voraussetzung), Zufriedenheit (erledigt: Wohnraum, Versorgung, Energie,
+   Fortschritt und Verluste bestimmen sie; sie wirkt auf Leistung, Zuzug und Abwanderung),
+   eigene Alien-Fraktion.
 
 Nach Schritt 1 und nach Schritt 3 jeweils selbst spielen und die Balance prüfen, bevor es
 weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `sim_tests.rs`.

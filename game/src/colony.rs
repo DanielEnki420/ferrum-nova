@@ -39,6 +39,14 @@ pub const GROWTH_EVERY: f32 = 8.0;
 pub const LEAVE_EVERY: f32 = 5.0;
 /// So lange sendet der fertige Funkmast bei voller Energie, bis die Erde antwortet (s)
 pub const TRANSMIT_TIME: f32 = 120.0;
+/// Zufriedenheit zu Beginn (0..100)
+pub const START_MOOD: f32 = 60.0;
+/// Darunter wandern Kolonisten ab, auch wenn Platz und Versorgung reichen
+pub const MOOD_LEAVE: f32 = 25.0;
+/// Darüber ziehen Kolonisten schneller zu
+pub const MOOD_HAPPY: f32 = 70.0;
+/// So schnell folgt die Zufriedenheit ihrem Zielwert (Punkte je Sekunde)
+const MOOD_STEP: f32 = 2.0;
 
 /// Wie die Kolonie-Partie ausging
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +84,12 @@ pub struct Colony {
     pub transmit: f32,
     /// Grund für das Ende (None: Partie läuft oder HQ zerstört)
     pub end: Option<ColonyEnd>,
+    /// Zufriedenheit 0..100 (siehe `mood_target`)
+    pub mood: f32,
+    /// Trauer um Verluste: senkt die Zufriedenheit, klingt mit der Zeit ab
+    pub grief: f32,
+    /// Bisher gezählte eigene Verluste (Gebäude, Einheiten), um neue zu erkennen
+    pub losses_seen: u32,
     pub grow: f32,
     pub tick: f32,
 }
@@ -97,6 +111,9 @@ impl Colony {
             mast: Mast::None,
             transmit: 0.0,
             end: None,
+            mood: START_MOOD,
+            grief: 0.0,
+            losses_seen: 0,
             grow: 0.0,
             tick: 0.0,
         }
@@ -200,6 +217,26 @@ pub fn trend(colonists: f32, b: &Balance) -> i8 {
     }
 }
 
+/// Zielwert der Zufriedenheit (0..100): Wohnraum, Versorgung, Energie, Fortschritt (Forschung,
+/// Funkmast) und Trauer um Verluste
+pub fn mood_target(colonists: f32, b: &Balance, techs: usize, mast_ready: bool, grief: f32) -> f32 {
+    let room = if colonists > b.housing { -20.0 } else if colonists < b.housing { 5.0 } else { 0.0 };
+    let food = if b.food < colonists { -25.0 } else if b.food >= colonists + 5.0 { 10.0 } else { 0.0 };
+    let energy = -20.0 * (1.0 - b.powered);
+    let hope = 3.0 * techs.min(6) as f32 + if mast_ready { 10.0 } else { 0.0 };
+    (START_MOOD + room + food + energy + hope - grief).clamp(0.0, 100.0)
+}
+
+/// Faktor der Zufriedenheit auf die Leistung: 1 beim Startwert 60, 0,8 bei 30 oder weniger,
+/// 1,1 ab 80
+pub fn mood_factor(mood: f32) -> f32 {
+    if mood < START_MOOD {
+        0.8 + 0.2 * ((mood - 30.0) / (START_MOOD - 30.0)).clamp(0.0, 1.0)
+    } else {
+        1.0 + 0.1 * ((mood - START_MOOD) / 20.0).min(1.0)
+    }
+}
+
 /// Ohne Arbeiter läuft ein Gebäude nur halb, ohne Energie ebenfalls; beides zusammen ein Viertel
 pub fn efficiency(staffed: f32, powered: f32) -> f32 {
     (0.5 + 0.5 * staffed.clamp(0.0, 1.0)) * (0.5 + 0.5 * powered.clamp(0.0, 1.0))
@@ -241,6 +278,7 @@ pub fn colony_tick(
     structures: Query<(&Team, &Structure, Has<Construction>)>,
     unlocks: Option<ResMut<crate::campaign::Unlocks>>,
     research: Option<Res<crate::research::Research>>,
+    stats: Option<Res<crate::frame::Stats>>,
 ) {
     let Some(mut c) = colony.filter(|c| c.active) else { return };
     use crate::research::{Tech, boost};
@@ -277,7 +315,18 @@ pub fn colony_tick(
             u.buildings[PLAYER.0 as usize].push(BuildingKind::Funkmast);
         }
     }
-    let t = trend(c.colonists, &b);
+    // Zufriedenheit: neue Verluste wecken Trauer (Gebäude wiegen schwerer), sie klingt langsam ab
+    let losses = stats.map_or(0, |s| s.structures_lost[PLAYER.0 as usize] * 3 + s.units_lost[PLAYER.0 as usize]);
+    if losses > c.losses_seen {
+        c.grief = (c.grief + 2.0 * (losses - c.losses_seen) as f32).min(30.0);
+    }
+    c.losses_seen = losses;
+    c.grief = (c.grief - 0.25 * dt).max(0.0);
+    let techs = r.map_or(0, |r| r.done.len());
+    let goal = mood_target(c.colonists, &b, techs, c.mast == Mast::Ready, c.grief);
+    c.mood += (goal - c.mood).clamp(-MOOD_STEP * dt, MOOD_STEP * dt);
+    // sehr unzufrieden: Kolonisten gehen, auch wenn Platz und Versorgung reichen
+    let t = if c.mood < MOOD_LEAVE { -1 } else { trend(c.colonists, &b) };
     // bei einem Wechsel (Zuzug <-> Abwanderung) beginnt die Wartezeit neu
     if (t < 0) != c.leaving || t == 0 {
         c.grow = 0.0;
@@ -285,13 +334,18 @@ pub fn colony_tick(
     c.leaving = t < 0;
     if t != 0 {
         c.grow += dt;
-        let every = if t > 0 { GROWTH_EVERY } else { LEAVE_EVERY };
+        let every = match t {
+            1 if c.mood >= MOOD_HAPPY => GROWTH_EVERY * 0.6,
+            1 => GROWTH_EVERY,
+            _ => LEAVE_EVERY,
+        };
         if c.grow >= every {
             c.grow = 0.0;
             c.colonists = (c.colonists + t as f32).max(0.0);
         }
     }
-    (c.housing, c.workers, c.supply, c.demand, c.food, c.efficiency) = (b.housing, b.workers, b.supply, b.demand, b.food, b.efficiency);
+    (c.housing, c.workers, c.supply, c.demand, c.food) = (b.housing, b.workers, b.supply, b.demand, b.food);
+    c.efficiency = b.efficiency * mood_factor(c.mood);
     c.max_colonists = c.max_colonists.max(c.colonists);
     if c.colonists <= 0.0 {
         c.end = Some(ColonyEnd::Verlassen);
@@ -355,15 +409,20 @@ pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text
         Mast::Ready => format!("  |  Funkspruch {:.0} %", c.transmit * 100.0),
     };
     let msg = format!(
-        "Kolonisten {:.0}/{:.0}{}  |  Versorgung {:.0}  |  Arbeiter {:.0}/{:.0}  |  Energie {:.0}/{:.0}  |  Leistung {:.0} %",
+        "Kolonisten {:.0}/{:.0}{}  |  Versorgung {:.0}  |  Arbeiter {:.0}/{:.0}  |  Energie {:.0}/{:.0}  |  Zufriedenheit {:.0} %  |  Leistung {:.0} %",
         c.colonists,
         c.housing,
-        if c.leaving { " (wandern ab)" } else { "" },
+        match (c.leaving, c.mood < MOOD_LEAVE) {
+            (true, true) => " (unzufrieden, wandern ab)",
+            (true, false) => " (wandern ab)",
+            _ => "",
+        },
         c.food.floor(),
         c.colonists.min(c.workers),
         c.workers,
         c.supply,
         c.demand,
+        c.mood,
         c.efficiency * 100.0
     ) + &mast;
     if **t != msg {
@@ -371,7 +430,7 @@ pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text
     }
     let want = if c.leaving {
         Color::srgb(1.0, 0.45, 0.35)
-    } else if c.efficiency < 0.99 {
+    } else if c.efficiency < 0.99 || c.mood < 45.0 {
         Color::srgb(1.0, 0.75, 0.35)
     } else {
         Color::srgb(0.75, 0.82, 0.9)
@@ -486,6 +545,53 @@ mod tests {
         assert_eq!(trend(34.0, &dark), -1);
         // Wohnmodul zerstört: mehr Kolonisten als Wohnraum
         assert_eq!(trend(25.0, &balance(&[B::Gewaechshaus], 25.0, 0.0)), -1);
+    }
+
+    #[test]
+    fn satisfaction_follows_living_conditions() {
+        use BuildingKind as B;
+        let ok = balance(&[], 20.0, 0.0);
+        assert_eq!(mood_target(20.0, &ok, 0, false, 0.0), START_MOOD, "Startlage ist neutral");
+        assert_eq!(mood_factor(START_MOOD), 1.0, "neutral heißt volle Leistung");
+        // Hunger und Enge drücken, Fortschritt und Platz heben
+        let hungry = balance(&[B::Wohnmodul, B::Wohnmodul], 30.0, 0.0);
+        assert!(mood_target(30.0, &hungry, 0, false, 0.0) <= START_MOOD - 20.0, "Hunger drückt die Stimmung");
+        let good = balance(&[B::Wohnmodul, B::Gewaechshaus], 20.0, 0.0);
+        let happy = mood_target(20.0, &good, 4, true, 0.0);
+        assert!(happy >= 80.0, "{happy}");
+        assert!(mood_target(20.0, &good, 4, true, 30.0) < happy - 25.0, "Verluste trüben die Stimmung");
+        assert_eq!((mood_factor(10.0), mood_factor(90.0)), (0.8, 1.1));
+    }
+
+    #[test]
+    fn unhappy_colonists_leave_and_losses_hurt() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(Outcome::Running)
+            .insert_resource(Eclipse::default())
+            .insert_resource(Colony { mood: 10.0, ..Colony::new(true) })
+            .insert_resource(crate::frame::Stats::default())
+            .add_systems(Update, colony_tick);
+        let run = |app: &mut App, secs: usize| {
+            for _ in 0..secs {
+                app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+                app.update();
+            }
+        };
+        // Platz und Versorgung reichen genau, aber die Stimmung ist im Keller: Kolonisten gehen
+        run(&mut app, 6);
+        let c = *app.world().resource::<Colony>();
+        assert!(c.leaving && c.colonists < START_COLONISTS, "{c:?}");
+        assert!(c.efficiency < 0.85, "unzufrieden arbeitet langsamer: {}", c.efficiency);
+        // die Stimmung erholt sich zum Zielwert hin
+        run(&mut app, 30);
+        assert!(app.world().resource::<Colony>().mood > 40.0);
+        // drei verlorene Gebäude: Trauer, die Stimmung sinkt
+        let before = app.world().resource::<Colony>().mood;
+        app.world_mut().resource_mut::<crate::frame::Stats>().structures_lost = [3, 0];
+        run(&mut app, 5);
+        let c = *app.world().resource::<Colony>();
+        assert!(c.grief > 10.0 && c.mood < before, "{c:?}");
     }
 
     #[test]
