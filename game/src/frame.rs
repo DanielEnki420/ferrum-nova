@@ -598,7 +598,7 @@ L: Ein-Tasten-Modus (alles mit Linksklick, für Trackpads)
 R: Stopp   |   T: Stellung halten   |   F: ganze Armee   |   Strg + 1-9: Gruppe speichern
 Kamera: WASD / Pfeile / Mitteltaste / Wischen   |   Q / E drehen   |   Rad / Spreizen zoomen
 Leertaste: zum letzten Angriff   |   Pos1: zur Basis   |   P / Esc: Pause   |   Z: Zeitsprung 2026 / 2000 / 1996
-Einheiten: X C V B N M, Pionier Y (am HQ)   |   Gebäude: G H J U K I";
+Einheiten: X C V B N M, Pionier Y (am HQ)   |   Gebäude: G H J U K I, Radar Ü";
 
 pub fn setup_frame(mut commands: Commands, cfg: Res<MatchConfig>) {
     // Neuigkeiten einmal je Version zeigen, nur im Hauptmenü (nicht beim direkten Start oder im Duell)

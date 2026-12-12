@@ -32,7 +32,7 @@ const VERSION: u8 = 5;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
-const BUILDINGS: [BuildingKind; 12] = [
+const BUILDINGS: [BuildingKind; 13] = [
     BuildingKind::Raffinerie,
     BuildingKind::Fabrik,
     BuildingKind::Geschuetzturm,
@@ -45,6 +45,7 @@ const BUILDINGS: [BuildingKind; 12] = [
     BuildingKind::Gewaechshaus,
     BuildingKind::Funkmast,
     BuildingKind::Labor,
+    BuildingKind::Radar,
 ];
 
 #[derive(Clone, Debug, PartialEq)]

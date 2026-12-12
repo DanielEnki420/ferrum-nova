@@ -183,7 +183,7 @@ pub struct Unlocks {
 impl Default for Unlocks {
     fn default() -> Self {
         // Kolonie-Gebäude gibt es nur im Kolonie-Modus (colony.rs)
-        let all_b = vec![B::Geschuetzturm, B::Raffinerie, B::Fabrik, B::Mauer, B::Tor, B::Raketenturm];
+        let all_b = vec![B::Geschuetzturm, B::Raffinerie, B::Fabrik, B::Mauer, B::Tor, B::Raketenturm, B::Radar];
         Self { units: [UnitKind::BUILDABLE.to_vec(), UnitKind::BUILDABLE.to_vec()], buildings: [all_b.clone(), all_b] }
     }
 }

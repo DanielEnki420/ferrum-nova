@@ -155,6 +155,7 @@ pub fn setup_hud(mut commands: Commands) {
             build_button(BuildItem::Structure(BuildingKind::Raketenturm), "U"),
             build_button(BuildItem::Structure(BuildingKind::Mauer), "K"),
             build_button(BuildItem::Structure(BuildingKind::Tor), "I"),
+            build_button(BuildItem::Structure(BuildingKind::Radar), "Ü"),
             build_button(BuildItem::Structure(BuildingKind::Wohnmodul), "."),
             build_button(BuildItem::Structure(BuildingKind::Kraftwerk), "0"),
             build_button(BuildItem::Structure(BuildingKind::Solarfeld), ","),

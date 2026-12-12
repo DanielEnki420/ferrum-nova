@@ -275,7 +275,7 @@ pub fn update_sight(
     clock: Res<SimClock>,
     mut sight: ResMut<SimSight>,
     units: Query<(&Transform, &Team, &Unit)>,
-    buildings: Query<(&Transform, &Team, &Building, Option<&Weapon>, Has<Wall>, Has<Construction>)>,
+    buildings: Query<(&Transform, &Team, &Building, Option<&Weapon>, Has<Wall>, Has<Construction>, Option<&Structure>)>,
     eclipse: Option<Res<crate::halkyon::Eclipse>>,
 ) {
     if sight.ready && !clock.tick.is_multiple_of(3) {
@@ -291,9 +291,10 @@ pub fn update_sight(
         let v = &mut sight.visible[team.0 as usize & 1];
         crate::fog::circle(t.translation, crate::fog::unit_sight(u.kind) * unit_k, |i| v[i] = true);
     }
-    for (t, team, b, w, wall, site) in &buildings {
+    for (t, team, b, w, wall, site, s) in &buildings {
         let v = &mut sight.visible[team.0 as usize & 1];
-        crate::fog::circle(t.translation, crate::fog::building_sight(b, w, wall, site) * building_k, |i| v[i] = true);
+        let radar = s.is_some_and(|s| s.0 == BuildingKind::Radar);
+        crate::fog::circle(t.translation, crate::fog::building_sight(b, w, wall, site, radar) * building_k, |i| v[i] = true);
     }
     sight.ready = true;
 }

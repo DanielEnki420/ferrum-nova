@@ -158,6 +158,7 @@ pub fn needs(kind: BuildingKind) -> Needs {
         BuildingKind::Fabrik => n(0.0, 0.0, 6.0, 5.0),
         BuildingKind::Geschuetzturm => n(0.0, 0.0, 2.0, 1.0),
         BuildingKind::Raketenturm => n(0.0, 0.0, 3.0, 1.0),
+        BuildingKind::Radar => n(0.0, 0.0, 3.0, 1.0),
         BuildingKind::Mauer | BuildingKind::Tor => Needs::default(),
     }
 }

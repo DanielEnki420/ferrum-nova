@@ -293,8 +293,8 @@ pub struct StructMeshes {
     pub lamps: Option<Handle<Mesh>>,
     /// Drehbarer Geschützkopf: Mesh, Leuchtteile, Drehpunkt
     pub head: Option<(Handle<Mesh>, Handle<Mesh>, Vec3)>,
-    /// Rotierendes Bauteil (Lüfter) und seine Lage
-    pub spin: Option<(Handle<Mesh>, Vec3)>,
+    /// Rotierendes Bauteil (Lüfter, Radarantenne), seine Lage und Drehzahl (rad/s)
+    pub spin: Option<(Handle<Mesh>, Vec3, f32)>,
     /// Torflügel (senkt sich in den Boden, wenn eigene Einheiten kommen)
     pub door: Option<Handle<Mesh>>,
     /// So tief steckt das Gebäude zu Baubeginn im Boden
@@ -716,7 +716,7 @@ pub fn build_factory(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
         glass: Some(meshes.add(glass.build().expect("Fabrik-Glas"))),
         lamps: Some(meshes.add(lamps.build().expect("Fabrik-Fenster"))),
         head: None,
-        spin: Some((meshes.add(fan.build().expect("Lüfter")), ac + Vec3::Y * 1.3)),
+        spin: Some((meshes.add(fan.build().expect("Lüfter")), ac + Vec3::Y * 1.3, 9.0)),
         door: None,
         height: 6.6,
         vents,
@@ -1194,6 +1194,87 @@ pub fn build_radio_mast(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
         spin: None,
         door: None,
         height: 12.5,
+        vents: Vec::new(),
+    }
+}
+
+/// Radar: Gitterturm auf Betonsockel mit Plattform, Geräteraum und großer drehender Antenne
+pub fn build_radar(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let white = lin(Color::srgb(0.82, 0.82, 0.80));
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let top = 0.35;
+    foundation(&mut g, 4.2, 0.55, top);
+    // Gitterturm: vier Stiele, leicht verjüngt, mit Kreuzstreben
+    let h = 5.2;
+    let (r0, r1) = (1.0f32, 0.55f32);
+    let corner = |k: usize, y: f32| {
+        let r = r0 + (r1 - r0) * (y / h);
+        let (sx, sz) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][k];
+        Vec3::new(sx * r, top + y, sz * r)
+    };
+    for k in 0..4 {
+        beam(&mut g, corner(k, 0.0), corner(k, h), 0.12, p.metal);
+    }
+    for i in 0..4 {
+        let (y0, y1) = (i as f32 * h / 4.0, (i + 1) as f32 * h / 4.0);
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            beam(&mut g, corner(k, y1), corner(n, y1), 0.05, p.steel_dark);
+            beam(&mut g, corner(k, y0), corner(n, y1), 0.04, p.steel_dark);
+            beam(&mut g, corner(n, y0), corner(k, y1), 0.04, p.steel_dark);
+        }
+    }
+    // Plattform mit Geländer und Drehkranz
+    let deck = top + h;
+    g.extrude_y(&chamfered(1.9, 1.9, 0.35), deck, deck + 0.14, 1.0, 0.0, p.paint_dark);
+    for k in 0..4 {
+        let a = corner(k, h) * Vec3::new(1.45, 0.0, 1.45) + Vec3::Y * (deck + 0.14);
+        let b = corner((k + 1) % 4, h) * Vec3::new(1.45, 0.0, 1.45) + Vec3::Y * (deck + 0.14);
+        beam(&mut g, a + Vec3::Y * 0.45, b + Vec3::Y * 0.45, 0.04, p.marking);
+        beam(&mut g, a, a + Vec3::Y * 0.45, 0.04, p.steel_dark);
+    }
+    g.cyl(Vec3::new(0.0, deck + 0.3, 0.0), 0.4, 0.32, Vec3::Y, 16, p.steel_dark);
+    // Leiter an einer Seite
+    for side in [-0.2f32, 0.2] {
+        beam(&mut g, Vec3::new(side, top, r0 + 0.12), Vec3::new(side, deck, r1 + 0.12), 0.04, p.steel_dark);
+    }
+    // Geräteraum am Fuß mit Tür, Kabeltrasse zum Turm
+    g.cuboid(Vec3::new(-1.35, top + 0.55, -0.9), Vec3::new(1.1, 1.1, 1.3), Quat::IDENTITY, p.paint);
+    g.cuboid(Vec3::new(-1.35, top + 1.14, -0.9), Vec3::new(1.2, 0.08, 1.4), Quat::IDENTITY, p.paint_dark);
+    g.cuboid(Vec3::new(-1.91, top + 0.5, -0.9), Vec3::new(0.03, 0.85, 0.45), Quat::IDENTITY, p.steel_dark);
+    g.cuboid(Vec3::new(-1.35, top + 0.85, -0.24), Vec3::new(0.9, 0.08, 0.02), Quat::IDENTITY, p.marking);
+    g.weather(p.dust, 1.0, 0.35);
+    // Warnlichter an den Plattformecken
+    for k in 0..4 {
+        glow.cuboid(corner(k, h) * Vec3::new(1.45, 0.0, 1.45) + Vec3::Y * (deck + 0.62), Vec3::splat(0.09), Quat::IDENTITY, Vec3::ONE);
+    }
+    glow.cuboid(Vec3::new(-1.35, top + 1.0, -0.22), Vec3::new(0.3, 0.06, 0.02), Quat::IDENTITY, Vec3::ONE);
+
+    // Drehende Antenne: Gitterträger mit gewölbtem Reflektor und Speisehorn
+    let mut ant = Geo::default();
+    ant.cyl(Vec3::Y * 0.2, 0.1, 0.4, Vec3::Y, 8, p.steel_dark);
+    ant.cuboid(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.5, 0.25, 0.5), Quat::IDENTITY, p.paint);
+    for k in 0..5 {
+        let x = -1.6 + k as f32 * 0.8;
+        let z = 0.18 + 0.12 * (1.0 - (x / 1.6).powi(2));
+        ant.cuboid(Vec3::new(x, 0.95, z), Vec3::new(0.82, 0.75, 0.05), Quat::from_rotation_y(-x * 0.12), white);
+    }
+    ant.cuboid(Vec3::new(0.0, 0.95, 0.12), Vec3::new(3.3, 0.06, 0.06), Quat::IDENTITY, p.steel_dark);
+    ant.cuboid(Vec3::new(0.0, 0.62, 0.12), Vec3::new(3.3, 0.06, 0.06), Quat::IDENTITY, p.steel_dark);
+    beam(&mut ant, Vec3::new(0.0, 0.55, 0.0), Vec3::new(0.0, 0.9, -0.75), 0.05, p.steel_dark);
+    ant.cuboid(Vec3::new(0.0, 0.92, -0.78), Vec3::new(0.18, 0.18, 0.14), Quat::IDENTITY, p.marking);
+
+    StructMeshes {
+        body: meshes.add(g.build().expect("Radar")),
+        glow: meshes.add(glow.build().expect("Radar-Licht")),
+        glass: None,
+        lamps: None,
+        head: None,
+        spin: Some((meshes.add(ant.build().expect("Radarantenne")), Vec3::new(0.0, deck + 0.42, 0.0), 1.4)),
+        door: None,
+        height: 7.5,
         vents: Vec::new(),
     }
 }

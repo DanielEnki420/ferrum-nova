@@ -1466,3 +1466,28 @@ fn hq_builds_a_pioneer() {
     assert_eq!(n, 1, "kein Pionier gebaut");
     assert_eq!(w.resource::<Stock>().0[0][0], 400 - 120);
 }
+
+/// Radar: ein fertiges Radar sieht weit, eine Radar-Baustelle nur ihre Umgebung
+#[test]
+fn radar_sees_far() {
+    use crate::construction::spawn_structure;
+    use crate::fog::RADAR_SIGHT;
+    use crate::sim::{update_sight, SimClock, SimSight};
+    let mut app = app();
+    app.init_resource::<SimClock>();
+    app.init_resource::<SimSight>();
+    app.add_systems(Update, update_sight);
+    let at = player_hq() + Vec3::new(10.0, 0.0, -10.0);
+    let radar = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Radar, at, None)
+    });
+    app.world_mut().flush();
+    let far = at + Vec3::new(RADAR_SIGHT - 5.0, 0.0, 0.0);
+    app.update();
+    assert!(!app.world().resource::<SimSight>().sees(PLAYER, far), "Baustelle sieht schon weit");
+    app.world_mut().entity_mut(radar).remove::<Construction>();
+    app.world_mut().resource_mut::<SimSight>().ready = false;
+    app.update();
+    assert!(app.world().resource::<SimSight>().sees(PLAYER, far), "fertiges Radar sieht nicht weit");
+}

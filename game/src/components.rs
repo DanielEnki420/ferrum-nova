@@ -373,6 +373,8 @@ pub enum BuildingKind {
     Funkmast,
     /// Kolonie: Forschung (research.rs)
     Labor,
+    /// Radar: deckt einen großen Umkreis im Nebel auf
+    Radar,
 }
 
 impl BuildingKind {
@@ -393,6 +395,7 @@ impl BuildingKind {
             BuildingKind::Gewaechshaus => "Gewächshaus",
             BuildingKind::Funkmast => "Funkmast",
             BuildingKind::Labor => "Labor",
+            BuildingKind::Radar => "Radar",
         }
     }
     pub fn short_name(self) -> &'static str {
@@ -420,6 +423,7 @@ impl BuildingKind {
             BuildingKind::Gewaechshaus => [100, 0],
             BuildingKind::Funkmast => [600, 300],
             BuildingKind::Labor => [200, 60],
+            BuildingKind::Radar => [100, 50],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -436,6 +440,7 @@ impl BuildingKind {
             BuildingKind::Gewaechshaus => 12.0,
             BuildingKind::Funkmast => 180.0,
             BuildingKind::Labor => 20.0,
+            BuildingKind::Radar => 14.0,
         }
     }
     pub fn hp(self) -> f32 {
@@ -452,6 +457,7 @@ impl BuildingKind {
             BuildingKind::Gewaechshaus => 400.0,
             BuildingKind::Funkmast => 1500.0,
             BuildingKind::Labor => 600.0,
+            BuildingKind::Radar => 450.0,
         }
     }
     /// Kollisionsradius
@@ -469,6 +475,7 @@ impl BuildingKind {
             BuildingKind::Gewaechshaus => 2.9,
             BuildingKind::Funkmast => 2.8,
             BuildingKind::Labor => 3.0,
+            BuildingKind::Radar => 2.2,
         }
     }
     /// Mauer oder Tor

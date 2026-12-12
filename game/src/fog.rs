@@ -110,13 +110,16 @@ pub fn unit_sight(kind: UnitKind) -> f32 {
     }
 }
 
-/// Sichtweite eines Gebäudes: Türme sehen etwas über ihre Reichweite hinaus
-pub fn building_sight(b: &Building, weapon: Option<&Weapon>, wall: bool, site: bool) -> f32 {
+/// Sichtweite eines fertigen Radars
+pub const RADAR_SIGHT: f32 = 55.0;
+
+/// Sichtweite eines Gebäudes: Türme sehen etwas über ihre Reichweite hinaus, das Radar sehr weit
+pub fn building_sight(b: &Building, weapon: Option<&Weapon>, wall: bool, site: bool, radar: bool) -> f32 {
     if wall {
         return 6.0;
     }
     // Baustellen sehen nur ihre Umgebung
-    let base = if site { 8.0 } else { 12.0 + b.radius * 3.0 };
+    let base = if site { 8.0 } else if radar { RADAR_SIGHT } else { 12.0 + b.radius * 3.0 };
     weapon.map_or(base, |w| base.max(w.range + 2.0))
 }
 

@@ -38,7 +38,7 @@ pub struct ModelKit {
     /// Beton und Bauteile der Gebäude (Farbe aus den Vertexfarben)
     pub building_mat: Handle<StandardMaterial>,
     /// Baubare Gebäude je Typ (Geschützturm, Raffinerie, Fabrik) und Team
-    pub structures: [[StructMeshes; 2]; 12],
+    pub structures: [[StructMeshes; 2]; 13],
     /// Bauvorschau: gültiger und ungültiger Platz
     pub ghost: [Handle<StandardMaterial>; 2],
     /// Lampen und Fenster: unbeleuchtet, Helligkeit in den Vertexfarben
@@ -158,6 +158,7 @@ impl ModelKit {
                 [buildings::build_greenhouse(PLAYER, meshes), buildings::build_greenhouse(ENEMY, meshes)],
                 [buildings::build_radio_mast(PLAYER, meshes), buildings::build_radio_mast(ENEMY, meshes)],
                 [buildings::build_lab(PLAYER, meshes), buildings::build_lab(ENEMY, meshes)],
+                [buildings::build_radar(PLAYER, meshes), buildings::build_radar(ENEMY, meshes)],
             ],
             ghost: [
                 ghost(mats, Color::srgba(0.35, 1.0, 0.5, 0.38)),
@@ -198,9 +199,9 @@ pub fn build_structure(c: &mut Commands, k: &ModelKit, pivot: Entity, team: Team
             let door = part(c, pivot, m, &k.vehicle_mat, Transform::default());
             c.entity(door).insert(GateDoor { open: 0.0 });
         }
-        if let Some((m, pos)) = &sm.spin {
+        if let Some((m, pos, speed)) = &sm.spin {
             let fan = part(c, pivot, m, &k.building_mat, Transform::from_translation(*pos));
-            c.entity(fan).insert(Spin(9.0));
+            c.entity(fan).insert(Spin(*speed));
         }
     }
     let (head, head_glow, pos) = sm.head.as_ref()?;
