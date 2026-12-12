@@ -959,6 +959,7 @@ pub fn update_frame(
     campaign: Res<CampaignShown>,
     mut shown_end: Local<bool>,
     net: Option<Res<crate::net::Net>>,
+    (colony, eclipse): (Option<Res<crate::colony::Colony>>, Res<crate::halkyon::Eclipse>),
 ) {
     let duel = net.as_ref().is_some_and(|n| n.is_duel());
     // Nach Spielende läuft die Zeit weiter, damit Explosionen und Einsturz ausklingen.
@@ -1003,8 +1004,10 @@ pub fn update_frame(
         let won = (*outcome == Outcome::Won) == (crate::net::me() == PLAYER);
         let left = net.as_ref().is_some_and(|n| n.status == crate::net::Status::PeerLeft);
         let last = cfg.mission as usize == crate::campaign::MISSIONS.len();
+        let colony = colony.as_deref().filter(|c| c.active);
         if let Ok(mut t) = title.single_mut() {
             **t = match (mission, won) {
+                _ if colony.is_some() => if won { "KOLONIE GERETTET" } else { "KOLONIE VERLOREN" },
                 (None, true) => "SIEG",
                 (None, false) => "NIEDERLAGE",
                 (Some(_), true) if last => "KAMPAGNE ABGESCHLOSSEN",
@@ -1015,6 +1018,7 @@ pub fn update_frame(
         }
         if let Ok(mut t) = story.single_mut() {
             **t = match (mission, won) {
+                _ if colony.is_some() => crate::colony::end_story(colony.unwrap(), crate::halkyon::finished(eclipse.clock), won),
                 (Some(m), true) => m.outro.into(),
                 (Some(_), false) => "Das HQ ist gefallen. VAAR hat die Kolonie zurückerobert.".into(),
                 (None, _) if left => "Dein Gegner hat das Duell verlassen.".into(),
@@ -1037,6 +1041,7 @@ pub fn update_frame(
         for (col, mut t) in &mut cols {
             let mut lines = vec![match col.0 {
                 0 if duel => format!("Duell | {}", clock(stats.time)),
+                0 if colony.is_some() => format!("Kolonie {} | {}", cfg.difficulty.name(), clock(stats.time)),
                 0 => format!("{} | {}", cfg.difficulty.name(), clock(stats.time)),
                 1 => "Du".into(),
                 _ => "Gegner".into(),

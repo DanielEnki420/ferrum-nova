@@ -290,6 +290,8 @@ pub enum BuildingKind {
     Solarfeld,
     /// Kolonie: Nahrung und Sauerstoff für 15 Kolonisten
     Gewaechshaus,
+    /// Kolonie: Funkspruch zur Erde, Siegziel (nur einer)
+    Funkmast,
 }
 
 impl BuildingKind {
@@ -308,6 +310,7 @@ impl BuildingKind {
             BuildingKind::Kraftwerk => "Kraftwerk",
             BuildingKind::Solarfeld => "Solarfeld",
             BuildingKind::Gewaechshaus => "Gewächshaus",
+            BuildingKind::Funkmast => "Funkmast",
         }
     }
     pub fn short_name(self) -> &'static str {
@@ -333,6 +336,7 @@ impl BuildingKind {
             BuildingKind::Kraftwerk => [150, 30],
             BuildingKind::Solarfeld => [60, 0],
             BuildingKind::Gewaechshaus => [100, 0],
+            BuildingKind::Funkmast => [600, 300],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -347,6 +351,7 @@ impl BuildingKind {
             BuildingKind::Kraftwerk => 18.0,
             BuildingKind::Solarfeld => 8.0,
             BuildingKind::Gewaechshaus => 12.0,
+            BuildingKind::Funkmast => 180.0,
         }
     }
     pub fn hp(self) -> f32 {
@@ -361,6 +366,7 @@ impl BuildingKind {
             BuildingKind::Kraftwerk => 800.0,
             BuildingKind::Solarfeld => 300.0,
             BuildingKind::Gewaechshaus => 400.0,
+            BuildingKind::Funkmast => 1500.0,
         }
     }
     /// Kollisionsradius
@@ -376,6 +382,7 @@ impl BuildingKind {
             BuildingKind::Kraftwerk => 3.4,
             BuildingKind::Solarfeld => 2.8,
             BuildingKind::Gewaechshaus => 2.9,
+            BuildingKind::Funkmast => 2.8,
         }
     }
     /// Mauer oder Tor

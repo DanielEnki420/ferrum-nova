@@ -177,7 +177,7 @@ fn structure(c: &mut Commands, kit: &ModelKit, team: Team, kind: BuildingKind, p
         BuildingKind::Raffinerie => {
             c.entity(root).insert(Depot);
         }
-        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld | BuildingKind::Gewaechshaus => {}
+        BuildingKind::Fabrik | BuildingKind::Wohnmodul | BuildingKind::Kraftwerk | BuildingKind::Solarfeld | BuildingKind::Gewaechshaus | BuildingKind::Funkmast => {}
         BuildingKind::Raketenturm => {
             c.entity(root).insert(Weapon { range: 24.0, damage: 30.0, cooldown: 2.2, timer: 0.0, projectile_speed: 22.0, rocket: true, splash: 2.5, arc: 0.0 });
         }
@@ -324,6 +324,8 @@ pub fn placement_input(
         (KeyCode::Comma, BuildingKind::Solarfeld),
         // auf deutschen Tastaturen die Taste "-"
         (KeyCode::Slash, BuildingKind::Gewaechshaus),
+        // auf deutschen Tastaturen die Taste "Ö"
+        (KeyCode::Semicolon, BuildingKind::Funkmast),
     ] {
         if keys.just_pressed(key) {
             placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };
@@ -524,8 +526,13 @@ pub fn place_buildings(
 ) {
     let mut site_list = collect_sites(&sites);
     let node_list: Vec<Vec3> = nodes.iter().map(|t| t.translation).collect();
+    let mut masts: Vec<Team> = walls.iter().filter(|w| w.3.0 == BuildingKind::Funkmast).map(|w| *w.2).collect();
     for r in reqs.read() {
         if unlocks.as_ref().is_some_and(|u| !u.building(r.team, r.kind)) {
+            continue;
+        }
+        // nur ein Funkmast je Seite (Kolonie-Siegziel)
+        if r.kind == BuildingKind::Funkmast && masts.contains(&r.team) {
             continue;
         }
         if !stock.can_afford(r.team, r.kind.cost()) || !can_place(r.kind, r.pos, r.team, &site_list, &node_list) {
@@ -542,6 +549,9 @@ pub fn place_buildings(
             }
         }
         spawn_structure(&mut commands, &kit, r.team, r.kind, r.pos, r.rot);
+        if r.kind == BuildingKind::Funkmast {
+            masts.push(r.team);
+        }
         site_list.push(Site { pos: r.pos, radius: r.kind.radius(), team: r.team, wall: r.kind.is_wall(), gate: r.kind == BuildingKind::Tor });
         fx.write(FxEvent::BuildDust { pos: terrain::on_ground(r.pos), radius: r.kind.radius() });
     }

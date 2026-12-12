@@ -13,6 +13,11 @@
 //! Schritt 3: Versorgung. Gewächshäuser liefern Nahrung und Sauerstoff. Neue Kolonisten kommen nur,
 //! wenn Wohnraum frei ist und die Versorgung reicht. Fehlt Versorgung oder Wohnraum, wandern
 //! Kolonisten ab. Ohne Kolonisten ist die Partie verloren.
+//!
+//! Schritt 4: Ziel und Ende. Zweiter Weg zum Sieg neben den Wellen: der Funkmast. Er baut lange,
+//! braucht 40 Energie und sendet danach `TRANSMIT_TIME` Sekunden lang einen Funkspruch zur Erde
+//! (bei Energiemangel langsamer). Fällt er, beginnt der Funkspruch von vorn. Der Endbildschirm
+//! nennt den Grund und die Kolonie-Statistik (`end_story`).
 
 use crate::ai::{AiPace, AiState};
 use crate::components::*;
@@ -32,6 +37,19 @@ pub const START_COLONISTS: f32 = 20.0;
 pub const GROWTH_EVERY: f32 = 8.0;
 /// Alle so viele Sekunden geht ein Kolonist, solange Versorgung oder Wohnraum fehlen
 pub const LEAVE_EVERY: f32 = 5.0;
+/// So lange sendet der fertige Funkmast bei voller Energie, bis die Erde antwortet (s)
+pub const TRANSMIT_TIME: f32 = 120.0;
+
+/// Wie die Kolonie-Partie ausging
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColonyEnd {
+    /// Funkspruch zur Erde gesendet
+    Funkspruch,
+    /// alle Wellen überstanden
+    Wellen,
+    /// keine Kolonisten mehr
+    Verlassen,
+}
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Colony {
@@ -50,6 +68,14 @@ pub struct Colony {
     pub efficiency: f32,
     /// Kolonisten wandern gerade ab
     pub leaving: bool,
+    /// Höchste Zahl an Kolonisten in dieser Partie
+    pub max_colonists: f32,
+    /// Funkmast: keiner, im Bau, fertig
+    pub mast: Mast,
+    /// Fortschritt des Funkspruchs 0..1
+    pub transmit: f32,
+    /// Grund für das Ende (None: Partie läuft oder HQ zerstört)
+    pub end: Option<ColonyEnd>,
     pub grow: f32,
     pub tick: f32,
 }
@@ -67,10 +93,21 @@ impl Colony {
             food: HQ_FOOD,
             efficiency: 1.0,
             leaving: false,
+            max_colonists: START_COLONISTS,
+            mast: Mast::None,
+            transmit: 0.0,
+            end: None,
             grow: 0.0,
             tick: 0.0,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mast {
+    None,
+    Building,
+    Ready,
 }
 
 /// Das HQ ist zugleich Landeschiff: Wohnraum für den Start und ein Notkraftwerk
@@ -98,6 +135,7 @@ pub fn needs(kind: BuildingKind) -> Needs {
         BuildingKind::Kraftwerk => n(0.0, 20.0, 0.0, 5.0),
         BuildingKind::Solarfeld => n(0.0, 6.0, 0.0, 0.0),
         BuildingKind::Gewaechshaus => n(0.0, 0.0, 3.0, 3.0),
+        BuildingKind::Funkmast => n(0.0, 0.0, 40.0, 4.0),
         BuildingKind::Raffinerie => n(0.0, 0.0, 4.0, 3.0),
         BuildingKind::Fabrik => n(0.0, 0.0, 6.0, 5.0),
         BuildingKind::Geschuetzturm => n(0.0, 0.0, 2.0, 1.0),
@@ -115,6 +153,8 @@ pub struct Balance {
     pub demand: f32,
     pub food: f32,
     pub efficiency: f32,
+    /// Anteil des Energiebedarfs, der gedeckt ist (0..1)
+    pub powered: f32,
 }
 
 /// Kolonie-Werte aus den fertigen Gebäuden, der Zahl der Kolonisten und der Dunkelheit (0..1)
@@ -138,7 +178,7 @@ pub fn balance(kinds: &[BuildingKind], colonists: f32, shade: f32) -> Balance {
     let greenhouses = kinds.iter().filter(|k| **k == BuildingKind::Gewaechshaus).count() as f32;
     let food = HQ_FOOD + greenhouses * GREENHOUSE_FOOD * staffed * powered;
     // + 0.0: eine leere Summe ist in Rust -0.0, das stünde sonst als "-0" in der Anzeige
-    Balance { housing, workers: workers + 0.0, supply, demand: demand + 0.0, food, efficiency: efficiency(staffed, powered) }
+    Balance { housing, workers: workers + 0.0, supply, demand: demand + 0.0, food, efficiency: efficiency(staffed, powered), powered }
 }
 
 /// Wohin sich die Zahl der Kolonisten bewegt: +1 (Zuzug), -1 (Abwanderung) oder 0
@@ -180,18 +220,19 @@ pub fn setup_colony(mut commands: Commands, cfg: Res<MatchConfig>, mut eclipse: 
     if active {
         eclipse.clock = halkyon::FIRST - BUILD_TIME;
         let own = &mut unlocks.buildings[PLAYER.0 as usize];
-        own.extend([BuildingKind::Wohnmodul, BuildingKind::Kraftwerk, BuildingKind::Solarfeld, BuildingKind::Gewaechshaus]);
+        own.extend([BuildingKind::Wohnmodul, BuildingKind::Kraftwerk, BuildingKind::Solarfeld, BuildingKind::Gewaechshaus, BuildingKind::Funkmast]);
     }
 }
 
-/// Einmal pro Sekunde: Werte neu berechnen, Kolonisten ziehen zu oder wandern ab.
-/// Ohne Kolonisten ist die Partie verloren.
+/// Einmal pro Sekunde: Werte neu berechnen, Kolonisten ziehen zu oder wandern ab, der Funkmast
+/// sendet. Ohne Kolonisten ist die Partie verloren, mit fertigem Funkspruch gewonnen.
 pub fn colony_tick(
     time: Res<Time>,
     colony: Option<ResMut<Colony>>,
     eclipse: Res<Eclipse>,
     mut outcome: ResMut<Outcome>,
-    structures: Query<(&Team, &Structure), Without<Construction>>,
+    structures: Query<(&Team, &Structure, Has<Construction>)>,
+    unlocks: Option<ResMut<crate::campaign::Unlocks>>,
 ) {
     let Some(mut c) = colony.filter(|c| c.active) else { return };
     if *outcome != Outcome::Running {
@@ -202,8 +243,30 @@ pub fn colony_tick(
         return;
     }
     let dt = std::mem::take(&mut c.tick);
-    let kinds: Vec<BuildingKind> = structures.iter().filter(|(t, _)| **t == PLAYER).map(|(_, s)| s.0).collect();
+    let own = || structures.iter().filter(|(t, _, _)| **t == PLAYER);
+    let kinds: Vec<BuildingKind> = own().filter(|(_, _, building)| !building).map(|(_, s, _)| s.0).collect();
     let b = balance(&kinds, c.colonists, eclipse.shade);
+    c.mast = match own().find(|(_, s, _)| s.0 == BuildingKind::Funkmast) {
+        None => Mast::None,
+        Some((_, _, true)) => Mast::Building,
+        Some(_) => Mast::Ready,
+    };
+    // Funkspruch: nur ein fertiger Mast sendet, bei Energiemangel langsamer; fällt er, von vorn
+    if c.mast == Mast::Ready {
+        c.transmit = (c.transmit + dt / TRANSMIT_TIME * b.powered).min(1.0);
+    } else {
+        c.transmit = 0.0;
+    }
+    // nur ein Funkmast: Knopf ausblenden, solange einer steht oder gebaut wird
+    if let Some(mut u) = unlocks {
+        let list = &u.buildings[PLAYER.0 as usize];
+        let offered = list.contains(&BuildingKind::Funkmast);
+        if offered && c.mast != Mast::None {
+            u.buildings[PLAYER.0 as usize].retain(|k| *k != BuildingKind::Funkmast);
+        } else if !offered && c.mast == Mast::None {
+            u.buildings[PLAYER.0 as usize].push(BuildingKind::Funkmast);
+        }
+    }
     let t = trend(c.colonists, &b);
     // bei einem Wechsel (Zuzug <-> Abwanderung) beginnt die Wartezeit neu
     if (t < 0) != c.leaving || t == 0 {
@@ -219,9 +282,32 @@ pub fn colony_tick(
         }
     }
     (c.housing, c.workers, c.supply, c.demand, c.food, c.efficiency) = (b.housing, b.workers, b.supply, b.demand, b.food, b.efficiency);
+    c.max_colonists = c.max_colonists.max(c.colonists);
     if c.colonists <= 0.0 {
+        c.end = Some(ColonyEnd::Verlassen);
         *outcome = Outcome::Lost;
+    } else if c.transmit >= 1.0 {
+        c.end = Some(ColonyEnd::Funkspruch);
+        *outcome = Outcome::Won;
     }
+}
+
+/// Text für den Endbildschirm: Grund und Kolonie-Statistik
+pub fn end_story(c: &Colony, waves: u32, won: bool) -> String {
+    let reason = match (c.end, won) {
+        (Some(ColonyEnd::Funkspruch), _) => "Der Funkspruch hat die Erde erreicht. Die Antwort kommt sofort: Ein Schiff ist unterwegs.",
+        (Some(ColonyEnd::Wellen), _) => "VAAR hat aufgegeben. Nach der letzten Finsternis bleibt es still auf Nova.",
+        (Some(ColonyEnd::Verlassen), _) => "Die letzten Kolonisten haben die Kolonie verlassen.",
+        (None, true) => "Die Kolonie hat überlebt.",
+        (None, false) => "Das HQ ist gefallen. VAAR hat die Kolonie überrannt.",
+    };
+    format!(
+        "{reason}\n\n{} von {} Wellen überstanden  |  Kolonisten am Ende {:.0}, höchstens {:.0}",
+        waves.min(c.goal),
+        c.goal,
+        c.colonists,
+        c.max_colonists
+    )
 }
 
 #[derive(Component)]
@@ -253,6 +339,11 @@ pub fn setup_colony_hud(mut commands: Commands, cfg: Res<MatchConfig>) {
 
 pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text, &mut TextColor), With<ColonyText>>) {
     let (Some(c), Ok((mut t, mut color))) = (colony, text.single_mut()) else { return };
+    let mast = match c.mast {
+        Mast::None => String::new(),
+        Mast::Building => "  |  Funkmast im Bau".into(),
+        Mast::Ready => format!("  |  Funkspruch {:.0} %", c.transmit * 100.0),
+    };
     let msg = format!(
         "Kolonisten {:.0}/{:.0}{}  |  Versorgung {:.0}  |  Arbeiter {:.0}/{:.0}  |  Energie {:.0}/{:.0}  |  Leistung {:.0} %",
         c.colonists,
@@ -264,7 +355,7 @@ pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text
         c.supply,
         c.demand,
         c.efficiency * 100.0
-    );
+    ) + &mast;
     if **t != msg {
         **t = msg;
     }
@@ -281,9 +372,10 @@ pub fn update_colony_hud(colony: Option<Res<Colony>>, mut text: Query<(&mut Text
 }
 
 /// Sieg, wenn alle Finsternisse vorbei sind und keine Welle mehr unterwegs ist
-pub fn check_colony(colony: Option<Res<Colony>>, eclipse: Res<Eclipse>, ai: Res<AiState>, mut outcome: ResMut<Outcome>) {
-    let Some(c) = colony.filter(|c| c.active) else { return };
+pub fn check_colony(colony: Option<ResMut<Colony>>, eclipse: Res<Eclipse>, ai: Res<AiState>, mut outcome: ResMut<Outcome>) {
+    let Some(mut c) = colony.filter(|c| c.active) else { return };
     if *outcome == Outcome::Running && halkyon::finished(eclipse.clock) >= c.goal && ai.wave.is_none() {
+        c.end = Some(ColonyEnd::Wellen);
         *outcome = Outcome::Won;
     }
 }
@@ -406,6 +498,78 @@ mod tests {
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
         app.update();
         assert_eq!(*app.world().resource::<Outcome>(), Outcome::Lost);
+    }
+
+    fn tick_app() -> App {
+        let mut app = App::new();
+        let mut unlocks = crate::campaign::Unlocks::default();
+        unlocks.buildings[PLAYER.0 as usize].push(BuildingKind::Funkmast);
+        app.init_resource::<Time>()
+            .insert_resource(Outcome::Running)
+            .insert_resource(Eclipse::default())
+            .insert_resource(Colony::new(true))
+            .insert_resource(unlocks)
+            .add_systems(Update, colony_tick);
+        app
+    }
+
+    fn run(app: &mut App, secs: usize) {
+        for _ in 0..secs {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+            app.update();
+        }
+    }
+
+    #[test]
+    fn radio_mast_wins_when_powered_and_restarts_when_lost() {
+        // mit genug Energie (zwei Kraftwerke): Sieg nach `TRANSMIT_TIME`
+        let mut app = tick_app();
+        app.world_mut().spawn((PLAYER, Structure(BuildingKind::Kraftwerk)));
+        app.world_mut().spawn((PLAYER, Structure(BuildingKind::Kraftwerk)));
+        app.world_mut().spawn((PLAYER, Structure(BuildingKind::Funkmast)));
+        run(&mut app, TRANSMIT_TIME as usize / 2);
+        let half = app.world().resource::<Colony>().transmit;
+        assert!((0.4..0.6).contains(&half), "{half}");
+        run(&mut app, TRANSMIT_TIME as usize / 2 + 2);
+        assert_eq!(*app.world().resource::<Outcome>(), Outcome::Won);
+        assert_eq!(app.world().resource::<Colony>().end, Some(ColonyEnd::Funkspruch));
+
+        // nur das Notkraftwerk (10 von 40 Energie): sendet viel langsamer
+        let mut app = tick_app();
+        let mast = app.world_mut().spawn((PLAYER, Structure(BuildingKind::Funkmast))).id();
+        run(&mut app, TRANSMIT_TIME as usize);
+        let slow = app.world().resource::<Colony>().transmit;
+        assert!(slow < 0.4, "{slow}");
+        assert_eq!(*app.world().resource::<Outcome>(), Outcome::Running);
+        // Mast zerstört: der Funkspruch beginnt von vorn, der Knopf ist wieder da
+        app.world_mut().despawn(mast);
+        run(&mut app, 2);
+        let c = *app.world().resource::<Colony>();
+        assert_eq!((c.mast, c.transmit), (Mast::None, 0.0));
+        assert!(app.world().resource::<crate::campaign::Unlocks>().building(PLAYER, BuildingKind::Funkmast));
+    }
+
+    #[test]
+    fn only_one_radio_mast_is_offered() {
+        let mut app = tick_app();
+        app.world_mut().spawn((PLAYER, Structure(BuildingKind::Funkmast), Construction { progress: 0.1, dust: 0.0 }));
+        run(&mut app, 2);
+        assert_eq!(app.world().resource::<Colony>().mast, Mast::Building);
+        assert_eq!(app.world().resource::<Colony>().transmit, 0.0, "im Bau wird noch nicht gesendet");
+        assert!(!app.world().resource::<crate::campaign::Unlocks>().building(PLAYER, BuildingKind::Funkmast));
+    }
+
+    #[test]
+    fn end_story_names_reason_and_statistics() {
+        let mut c = Colony::new(true);
+        c.colonists = 31.0;
+        c.max_colonists = 47.0;
+        c.end = Some(ColonyEnd::Funkspruch);
+        let s = end_story(&c, 4, true);
+        assert!(s.contains("Funkspruch") && s.contains("4 von 10 Wellen") && s.contains("höchstens 47"), "{s}");
+        c.end = None;
+        assert!(end_story(&c, 12, false).contains("HQ ist gefallen"));
+        assert!(end_story(&c, 12, false).contains("10 von 10"));
     }
 
     #[test]

@@ -1131,3 +1131,69 @@ pub fn build_greenhouse(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
         vents: Vec::new(),
     }
 }
+
+/// Funkmast zur Erde: hoher Gittermast auf Betonsockel, große Parabolschüssel, Geräteraum, Warnlichter
+pub fn build_radio_mast(team: Team, meshes: &mut Assets<Mesh>) -> StructMeshes {
+    let p = palette(team);
+    let white = lin(Color::srgb(0.82, 0.82, 0.80));
+    let mut g = Geo::default();
+    let mut glow = Geo::default();
+    let top = 0.4;
+    foundation(&mut g, 5.4, 0.7, top);
+    // Gittermast: vier Eckstiele, die sich nach oben verjüngen, mit Querstreben
+    let h = 10.0;
+    let (r0, r1) = (1.1f32, 0.3f32);
+    let corner = |k: usize, y: f32| {
+        let r = r0 + (r1 - r0) * (y / h);
+        let (sx, sz) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][k];
+        Vec3::new(sx * r, top + y, sz * r)
+    };
+    for k in 0..4 {
+        beam(&mut g, corner(k, 0.0), corner(k, h), 0.09, p.metal);
+    }
+    for i in 0..10 {
+        let (y0, y1) = (i as f32 * h / 10.0, (i + 1) as f32 * h / 10.0);
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            beam(&mut g, corner(k, y1), corner(n, y1), 0.04, p.steel_dark);
+            beam(&mut g, corner(k, y0), corner(n, y1), 0.03, p.steel_dark);
+        }
+        // rot-weiße Markierung im oberen Drittel
+        if i >= 7 {
+            let y = top + (y0 + y1) / 2.0;
+            let r = r0 + (r1 - r0) * ((y0 + y1) / 2.0 / h);
+            g.cuboid(Vec3::new(0.0, y, 0.0), Vec3::new(2.0 * r + 0.1, 0.3, 0.05), Quat::IDENTITY, if i % 2 == 0 { white } else { p.marking });
+        }
+    }
+    // Antennenspitze und Warnlichter
+    g.cyl(Vec3::new(0.0, top + h + 1.0, 0.0), 0.04, 2.0, Vec3::Y, 6, p.steel_dark);
+    glow.mesh(Sphere::new(0.12).mesh().ico(1).expect("Kugel"), Transform::from_translation(Vec3::new(0.0, top + h + 2.05, 0.0)), Vec3::ONE);
+    for k in 0..4 {
+        glow.cuboid(corner(k, h * 0.5), Vec3::splat(0.12), Quat::IDENTITY, Vec3::ONE);
+    }
+    // Parabolschüssel am Mast, zum Himmel gerichtet
+    let dish = Vec3::new(0.0, top + h * 0.72, 0.6);
+    let up = Vec3::new(0.0, 0.8, 0.6).normalize();
+    g.cyl(dish - Vec3::Z * 0.25, 0.08, 0.5, Vec3::Z, 8, p.steel_dark);
+    g.frustum(dish + up * 0.25, 0.12, 1.3, 0.45, up, 24, white);
+    g.cyl(dish + up * 0.9, 0.03, 1.0, up, 6, p.metal);
+    glow.cuboid(dish + up * 1.4, Vec3::splat(0.08), Quat::IDENTITY, Vec3::ONE);
+    // Geräteraum mit Tür und Kabelkanal
+    g.cuboid(Vec3::new(-1.8, top + 0.6, 1.4), Vec3::new(1.4, 1.2, 1.2), Quat::IDENTITY, p.paint);
+    g.cuboid(Vec3::new(-1.8, top + 1.25, 1.4), Vec3::new(1.5, 0.08, 1.3), Quat::IDENTITY, p.paint_dark);
+    g.cuboid(Vec3::new(-1.8, top + 0.55, 2.01), Vec3::new(0.5, 0.95, 0.03), Quat::IDENTITY, p.steel_dark);
+    g.cuboid(Vec3::new(-1.8, top + 0.95, 2.02), Vec3::new(1.2, 0.08, 0.02), Quat::IDENTITY, p.marking);
+    g.cuboid(Vec3::new(-0.6, top + 0.08, 0.7), Vec3::new(1.4, 0.15, 0.25), Quat::from_rotation_y(0.5), p.steel_dark);
+    g.weather(p.dust, 1.0, 0.35);
+    StructMeshes {
+        body: meshes.add(g.build().expect("Funkmast")),
+        glow: meshes.add(glow.build().expect("Funkmast-Licht")),
+        glass: None,
+        lamps: None,
+        head: None,
+        spin: None,
+        door: None,
+        height: 12.5,
+        vents: Vec::new(),
+    }
+}
