@@ -920,3 +920,30 @@ fn rocket_tower_hits_at_long_range() {
     let hp = app.world().get::<Health>(target).expect("Ziel").hp;
     assert!(hp < 220.0 - 50.0, "Raketenturm hat kaum getroffen: {hp}");
 }
+
+/// Kolonie-Modus: VAARs Späher erkundet die Spielerbasis, schießt aber nicht (sonst gäbe es schon
+/// vor der ersten Welle Gefechte und die Meldung "Wir werden angegriffen!"). Im Gefecht schießt er.
+#[test]
+fn colony_scout_holds_fire() {
+    use crate::ai::AiRole;
+    use crate::units::{auto_target, snapshot};
+    use crate::world::spawn_unit;
+    for colony in [true, false] {
+        let mut app = app();
+        app.world_mut().resource_mut::<AiState>().colony = colony;
+        app.add_systems(Update, (snapshot, auto_target).chain());
+        let scout = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, player_hq() + Vec3::new(12.0, 0.0, -12.0));
+            let s = spawn_unit(&mut c, &kit, ENEMY, UnitKind::Spaeher, player_hq() + Vec3::new(16.0, 0.0, -12.0));
+            c.entity(s).insert(AiRole::Scout);
+            s
+        });
+        app.world_mut().flush();
+        for _ in 0..3 {
+            app.update();
+        }
+        let fires = app.world().get::<AttackTarget>(scout).is_some();
+        assert_eq!(fires, !colony, "Kolonie {colony}: Späher schießt {fires}");
+    }
+}

@@ -94,10 +94,15 @@ pub fn snapshot(
 pub fn auto_target(
     mut commands: Commands,
     snap: Res<Snapshot>,
-    q: Query<(Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>), (Without<AttackTarget>, Without<Construction>)>,
-    (seen, rules): (Option<Res<crate::sim::SimSight>>, Option<Res<crate::sim::SimRules>>),
+    q: Query<(Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>, Option<&crate::ai::AiRole>), (Without<AttackTarget>, Without<Construction>)>,
+    (seen, rules, ai): (Option<Res<crate::sim::SimSight>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::ai::AiState>>),
 ) {
-    for (e, w, team, moving, amove, hold) in &q {
+    // Kolonie: VAARs Späher erkundet nur und schießt nicht, sonst gäbe es vor der ersten Welle Gefechte
+    let quiet_scout = ai.is_some_and(|a| a.colony);
+    for (e, w, team, moving, amove, hold, role) in &q {
+        if quiet_scout && role == Some(&crate::ai::AiRole::Scout) {
+            continue;
+        }
         let fogged = crate::sim::fogged_team(rules.as_deref(), *team);
         if moving && !amove {
             continue;
