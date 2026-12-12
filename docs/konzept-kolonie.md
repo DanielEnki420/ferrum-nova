@@ -90,7 +90,9 @@ Anfang ist VAAR deutlich günstiger.
    eigene Alien-Fraktion (erster Schritt erledigt: Wahl im Menü „Gegner in der Kolonie",
    Schwärmer, Speier und Koloss mit eigenen Modellen, Effekten und Klängen; ohne Basis, Wellen
    bei jeder Finsternis aus Alien-Nestern. Die Nester werden von Schwärmern bewacht und wachsen nach
-   jeder Finsternis; jedes zerstörte Nest macht die Wellen kleiner).
+   jeder Finsternis; jedes zerstörte Nest macht die Wellen kleiner. Ab der vierten Finsternis
+   kommen Graber dazu: Sie graben sich ein, ziehen unter Mauern hindurch und tauchen an den
+   inneren Gebäuden auf. Nur ein Radar ortet sie vorher, mit Staubspur und Punkt auf der Minikarte).
 
 Nach Schritt 1 und nach Schritt 3 jeweils selbst spielen und die Balance prüfen, bevor es
 weitergeht. Jeder Schritt bekommt Tests für die neuen Regeln, wie bisher in `sim_tests.rs`.

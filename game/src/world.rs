@@ -279,6 +279,8 @@ pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: Uni
         UnitKind::Schwaermer => (75.0, 9.0, 0.9, Some(gun(1.4, 6.0, 0.8, 80.0))),
         UnitKind::Speier => (120.0, 5.5, 1.2, Some(Weapon { splash: 2.2, arc: 0.35, ..gun(15.0, 24.0, 2.4, 18.0) })),
         UnitKind::Koloss => (950.0, 3.6, 2.0, Some(Weapon { splash: 2.8, ..gun(2.2, 55.0, 2.2, 80.0) })),
+        // Graber: reißt mit den Grabklauen vor allem Gebäude auf
+        UnitKind::Graber => (260.0, 6.0, 1.1, Some(gun(1.6, 22.0, 1.0, 80.0))),
     };
     let facing = if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) };
     let heading = Heading::from_dir(facing);

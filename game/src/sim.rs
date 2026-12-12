@@ -113,7 +113,7 @@ pub fn add_sim(app: &mut App) {
                 units::vehicle_motion,
                 units::ground_snap,
                 units::turret_aim,
-                crate::aliens::face_prey,
+                (crate::aliens::face_prey, crate::aliens::dig),
                 construction::structure_aim,
                 units::harvest,
                 units::projectiles,

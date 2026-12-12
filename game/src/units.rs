@@ -68,7 +68,7 @@ pub(crate) fn angle_diff(a: f32, b: f32) -> f32 {
 
 pub fn snapshot(
     mut snap: ResMut<Snapshot>,
-    q: Query<(Entity, &Transform, &Team, Option<&Unit>, Option<&Building>, Has<Wall>, Has<Gate>, Option<&NetId>), With<Health>>,
+    q: Query<(Entity, &Transform, &Team, Option<&Unit>, Option<&Building>, Has<Wall>, Has<Gate>, Option<&NetId>), (With<Health>, Without<crate::aliens::Burrowed>)>,
 ) {
     let mut items = Vec::with_capacity(snap.len() + 8);
     for (e, t, team, u, b, wall, gate, id) in &q {
@@ -94,7 +94,7 @@ pub fn snapshot(
 pub fn auto_target(
     mut commands: Commands,
     snap: Res<Snapshot>,
-    q: Query<(Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>, Option<&crate::ai::AiRole>), (Without<AttackTarget>, Without<Construction>)>,
+    q: Query<(Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>, Option<&crate::ai::AiRole>), (Without<AttackTarget>, Without<Construction>, Without<crate::aliens::Burrowed>)>,
     (seen, rules, ai): (Option<Res<crate::sim::SimSight>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::ai::AiState>>),
 ) {
     // Kolonie: VAARs Späher erkundet nur und schießt nicht, sonst gäbe es vor der ersten Welle Gefechte
@@ -242,7 +242,8 @@ pub fn movement(
     time: Res<Time>,
     snap: Res<Snapshot>,
     (grid, mut queue): (Option<Res<NavGrid>>, Option<ResMut<PathQueue>>),
-    mut q: Query<(
+    mut q: Query<
+        (
         Entity,
         &Unit,
         &mut Transform,
@@ -254,7 +255,9 @@ pub fn movement(
         Has<HoldPosition>,
         Option<&mut Path>,
         Option<&Leash>,
-    )>,
+        ),
+        Without<crate::aliens::Burrowed>,
+    >,
     ids: Query<(Entity, Option<&NetId>), With<Unit>>,
 ) {
     let dt = time.delta_secs();
@@ -348,7 +351,7 @@ pub fn movement(
 }
 
 /// Einheiten schieben sich auseinander und bleiben außerhalb von Gebäuden
-pub fn separation(snap: Res<Snapshot>, grid: Option<Res<NavGrid>>, mut q: Query<(Entity, &Unit, &Team, &mut Transform)>) {
+pub fn separation(snap: Res<Snapshot>, grid: Option<Res<NavGrid>>, mut q: Query<(Entity, &Unit, &Team, &mut Transform), Without<crate::aliens::Burrowed>>) {
     for (e, unit, team, mut t) in &mut q {
         let me = flat(t.translation);
         let mut push = Vec3::ZERO;
@@ -791,14 +794,14 @@ pub fn repair(
 pub fn vehicle_motion(
     time: Res<Time>,
     mut rng: ResMut<Rng>,
-    mut q: Query<(&Transform, &Unit, &mut Motion)>,
+    mut q: Query<(&Transform, &Unit, &mut Motion, Has<crate::aliens::Burrowed>)>,
     mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    for (t, unit, mut m) in &mut q {
+    for (t, unit, mut m, burrowed) in &mut q {
         let delta = flat(t.translation - m.prev);
         m.prev = t.translation;
         // Sprünge (Spawn, Wegschieben) nicht als Fahrt werten
@@ -810,7 +813,8 @@ pub fn vehicle_motion(
         m.dist += signed;
         m.speed += (signed / dt - m.speed) * (6.0 * dt).min(1.0);
         m.recoil *= (-5.0 * dt).exp();
-        if m.speed.abs() < 0.8 {
+        // unter der Erde: kein Staub (den zeigt nur das Radar, siehe aliens::dig)
+        if m.speed.abs() < 0.8 || burrowed {
             continue;
         }
         let back = t.translation - fwd * 1.3;

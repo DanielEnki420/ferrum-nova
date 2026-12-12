@@ -104,7 +104,7 @@ pub fn unit_sight(kind: UnitKind) -> f32 {
         UnitKind::Spaeher => 28.0,
         UnitKind::Bollwerk => 16.0,
         UnitKind::Haubitze => 15.0,
-        UnitKind::Schwaermer => 14.0,
+        UnitKind::Schwaermer | UnitKind::Graber => 14.0,
         UnitKind::Speier => 18.0,
         UnitKind::Koloss => 14.0,
     }
@@ -194,14 +194,15 @@ pub fn update_fog(
 pub fn hide_enemies(
     mut commands: Commands,
     fog: Res<FogGrid>,
-    mut q: Query<(Entity, &Transform, &Team, &mut Visibility, Has<Building>, Has<Fogged>), (Or<(With<Unit>, With<Building>)>, Without<Projectile>)>,
+    mut q: Query<(Entity, &Transform, &Team, &mut Visibility, Has<Building>, Has<Fogged>, Has<crate::aliens::Burrowed>), (Or<(With<Unit>, With<Building>)>, Without<Projectile>)>,
     mut shots: Query<(&Transform, &Projectile, &mut Visibility), (Without<Unit>, Without<Building>)>,
 ) {
     let me = crate::net::me();
-    for (e, t, team, mut vis, building, fogged) in &mut q {
+    for (e, t, team, mut vis, building, fogged, burrowed) in &mut q {
         // Eigenes immer zeigen (im Duell steht das eigene Team erst nach der Anmeldung fest,
         // vorher kann es als Gegner versteckt worden sein)
-        let seen = *team == me || if building { fog.explored(t.translation) } else { fog.visible(t.translation) };
+        // eingegrabene Graber sieht man nie (das Radar zeigt nur Staub und einen Punkt auf der Minikarte)
+        let seen = *team == me || (!burrowed && if building { fog.explored(t.translation) } else { fog.visible(t.translation) });
         let want = if seen { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;

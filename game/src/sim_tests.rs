@@ -263,6 +263,7 @@ fn unit(app: &mut App, team: Team, kind: UnitKind, pos: Vec3, hp_frac: f32) -> E
         UnitKind::Bollwerk => (520.0, 4.0, 1.9, 13.0),
         UnitKind::Haubitze => (150.0, 4.2, 1.5, 27.0),
         UnitKind::Schwaermer => (75.0, 9.0, 0.9, 1.4),
+        UnitKind::Graber => (260.0, 6.0, 1.1, 1.6),
         UnitKind::Speier => (120.0, 5.5, 1.2, 15.0),
         UnitKind::Koloss => (950.0, 3.6, 2.0, 2.2),
     };
@@ -1256,7 +1257,7 @@ fn colony_balance() {
                 (
                     tick_clock,
                     (enemy_ai, crate::ai::ai_tactics, crate::aliens::alien_waves, enqueue_builds, place_buildings, construct).chain(),
-                    (snapshot, auto_target, combat, crate::aliens::face_prey, movement, separation, harvest, projectiles, production, crate::units::repair, deaths, check_outcome, crate::fx::update_collapse).chain(),
+                    (snapshot, auto_target, combat, crate::aliens::face_prey, crate::aliens::dig, movement, separation, harvest, projectiles, production, crate::units::repair, deaths, check_outcome, crate::fx::update_collapse).chain(),
                 )
                     .chain(),
             );
@@ -1490,4 +1491,48 @@ fn radar_sees_far() {
     app.world_mut().resource_mut::<SimSight>().ready = false;
     app.update();
     assert!(app.world().resource::<SimSight>().sees(PLAYER, far), "fertiges Radar sieht nicht weit");
+}
+
+/// Graber: unter der Erde nicht angreifbar, zieht unter einer Mauer hindurch, wird vom Radar
+/// geortet und taucht am Ziel auf, um es anzugreifen
+#[test]
+fn graber_digs_under_walls_and_surfaces() {
+    use crate::aliens::{dig, Burrowed, Detected};
+    use crate::construction::spawn_structure;
+    use crate::world::spawn_unit;
+    let mut app = app();
+    app.add_systems(Update, (snapshot, dig).chain());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let start = player_hq() + Vec3::new(30.0, 0.0, -30.0);
+    let hq = app.world_mut().query_filtered::<Entity, With<Hq>>().single(app.world()).unwrap();
+    let (digger, radar) = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        // Mauerstück quer auf dem Weg
+        let mid = (start + player_hq()) * 0.5;
+        for k in -3..=3 {
+            spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Mauer, mid + Vec3::new(k as f32 * 1.4, 0.0, k as f32 * 1.4), None);
+        }
+        let r = spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Radar, player_hq() + Vec3::new(-8.0, 0.0, 8.0), None);
+        let d = spawn_unit(&mut c, &kit, ENEMY, UnitKind::Graber, start);
+        c.entity(d).insert(Burrowed { target: hq });
+        (d, r)
+    });
+    app.world_mut().flush();
+    app.world_mut().entity_mut(radar).remove::<Construction>();
+    let mut detected = false;
+    let mut steps = 0;
+    while app.world().get::<Burrowed>(digger).is_some() && steps < 300 {
+        app.update();
+        steps += 1;
+        assert!(app.world().resource::<Snapshot>().get(&digger).is_none() || app.world().get::<Burrowed>(digger).is_none(), "eingegraben angreifbar");
+        detected |= app.world().get::<Detected>(digger).is_some();
+    }
+    assert!(app.world().get::<Burrowed>(digger).is_none(), "taucht nicht auf");
+    let pos = app.world().get::<Transform>(digger).unwrap().translation;
+    assert!(flat(pos).distance(flat(player_hq())) < 4.8 + 3.0, "taucht zu weit weg auf: {pos}");
+    assert_eq!(app.world().get::<AttackTarget>(digger).map(|t| t.0), Some(hq), "greift das Ziel nicht an");
+    assert!(detected, "das Radar ortet ihn nicht");
+    // ab der vierten Finsternis gehören Graber zur Welle
+    assert_eq!(crate::aliens::graber_count(3, 20), 0);
+    assert!(crate::aliens::graber_count(4, 20) >= 1);
 }

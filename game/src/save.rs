@@ -544,6 +544,7 @@ pub fn apply_load(
             UnitKind::Bollwerk => 520.0,
             UnitKind::Haubitze => 150.0,
             UnitKind::Schwaermer => 75.0,
+            UnitKind::Graber => 260.0,
             UnitKind::Speier => 120.0,
             UnitKind::Koloss => 950.0,
         };

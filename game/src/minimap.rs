@@ -149,6 +149,7 @@ pub fn update_minimap(
     buildings: Query<(&Transform, &Team, &Building, Has<Selected>), Without<Fogged>>,
     nodes: Query<(&Transform, &ResourceNode)>,
     fog: Option<Res<crate::fog::FogGrid>>,
+    diggers: Query<&Transform, (With<crate::aliens::Burrowed>, With<crate::aliens::Detected>)>,
 ) {
     mm.timer -= time.delta_secs();
     if mm.timer > 0.0 {
@@ -191,6 +192,16 @@ pub fn update_minimap(
         put(&mut data, c.x as i32 + 1, c.y as i32, team_color(*team, sel));
         put(&mut data, c.x as i32, c.y as i32 + 1, team_color(*team, sel));
         put(&mut data, c.x as i32 + 1, c.y as i32 + 1, team_color(*team, sel));
+    }
+    // vom Radar geortete Graber unter der Erde: blinkendes Kreuz
+    if (time.elapsed_secs() * 3.0) as i32 % 2 == 0 {
+        for t in &diggers {
+            let c = world_to_map(t.translation);
+            for d in -2..=2 {
+                put(&mut data, c.x as i32 + d, c.y as i32, [255, 150, 40]);
+                put(&mut data, c.x as i32, c.y as i32 + d, [255, 150, 40]);
+            }
+        }
     }
     // Angriffsmeldungen: wachsender roter Ring
     for (p, age) in &alerts.pings {

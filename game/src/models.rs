@@ -23,8 +23,8 @@ pub struct ModelKit {
     pub plasma_crystal: Handle<StandardMaterial>,
     /// Detailmodelle je Typ (Sammler, Panzer, Werfer) und Team
     pub vehicles: [[VehicleMeshes; 2]; 7],
-    /// Aliens (Schwärmer, Speier, Koloss) und ihre Stoffe: feuchte Haut, Leuchtdrüsen, Säure
-    pub aliens: [crate::aliens::AlienMeshes; 3],
+    /// Aliens (Schwärmer, Speier, Koloss, Graber) und ihre Stoffe: feuchte Haut, Leuchtdrüsen, Säure
+    pub aliens: [crate::aliens::AlienMeshes; 4],
     /// Alien-Nest: Hügel und leuchtende Poren
     pub nest: (Handle<Mesh>, Handle<Mesh>),
     pub alien_mat: Handle<StandardMaterial>,

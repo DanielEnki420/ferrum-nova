@@ -254,8 +254,63 @@ pub fn build_nest(meshes: &mut Assets<Mesh>) -> (Handle<Mesh>, Handle<Mesh>) {
     (meshes.add(g.build().expect("Nest")), meshes.add(glow.build().expect("Nest-Glühen")))
 }
 
-pub fn build_all(meshes: &mut Assets<Mesh>) -> [AlienMeshes; 3] {
-    [build_schwaermer(meshes), build_speier(meshes), build_koloss(meshes)]
+/// Graber: flacher, gepanzerter Wühler mit Schaufelkopf, zwei Grabklauen und vier Stummelbeinen
+fn build_graber(meshes: &mut Assets<Mesh>) -> AlienMeshes {
+    let s = skin(Color::srgb(0.42, 0.33, 0.24));
+    let mut g = Geo::default();
+    // Leib aus vier Segmenten, nach hinten kleiner
+    for (i, z) in [-0.35f32, 0.25, 0.8, 1.25].into_iter().enumerate() {
+        let k = 1.0 - i as f32 * 0.18;
+        blob(&mut g, Vec3::new(0.0, 0.6 * k + 0.1, z), Vec3::new(0.62 * k, 0.42 * k, 0.4), s.hide);
+        // Panzerband über jedem Segment
+        blob(&mut g, Vec3::new(0.0, 0.88 * k + 0.12, z + 0.05), Vec3::new(0.58 * k, 0.16, 0.3), s.shell);
+    }
+    // Schaufelkopf: breite, nach vorn geneigte Platte mit Knochenkante
+    blob(&mut g, Vec3::new(0.0, 0.55, -0.85), Vec3::new(0.5, 0.34, 0.38), s.hide);
+    blob(&mut g, Vec3::new(0.0, 0.72, -1.05), Vec3::new(0.62, 0.1, 0.42), s.shell);
+    for x in [-0.45f32, -0.22, 0.0, 0.22, 0.45] {
+        spike(&mut g, Vec3::new(x, 0.62, -1.35), Vec3::new(x * 1.1, 0.48, -1.62), 0.07, s.bone);
+    }
+    // Rückenstacheln und Schwanzspitze
+    for z in [-0.2f32, 0.35, 0.85] {
+        spike(&mut g, Vec3::new(0.0, 1.0, z), Vec3::new(0.0, 1.22, z + 0.2), 0.07, s.bone);
+    }
+    spike(&mut g, Vec3::new(0.0, 0.45, 1.55), Vec3::new(0.0, 0.35, 2.0), 0.14, s.shell);
+    mottle(&mut g, &s, 517);
+    let mut glow = Geo::default();
+    // kleine, tief liegende Augen und glimmende Atemporen an den Flanken
+    for side in [-1.0f32, 1.0] {
+        blob(&mut glow, Vec3::new(side * 0.3, 0.6, -1.12), Vec3::splat(0.05), Vec3::ONE);
+        for z in [0.25f32, 0.8] {
+            blob(&mut glow, Vec3::new(side * 0.55, 0.55, z), Vec3::new(0.03, 0.05, 0.08), Vec3::ONE);
+        }
+    }
+    let mut legs = Vec::new();
+    for side in [-1.0f32, 1.0] {
+        // Grabklauen: kurze, kräftige Arme mit drei Krallen (schwingen gegengleich)
+        let mut a = Geo::default();
+        let m = Vec3::new(side, 1.0, 1.0);
+        let elbow = Vec3::new(0.3, -0.2, -0.35) * m;
+        let hand = Vec3::new(0.35, -0.45, -0.7) * m;
+        limb(&mut a, Vec3::ZERO, elbow, 0.18, 0.15, s.hide);
+        limb(&mut a, elbow, hand, 0.15, 0.2, s.shell);
+        for k in [-1.0f32, 0.0, 1.0] {
+            let base = hand + Vec3::new(k * 0.1, -0.02, -0.12);
+            spike(&mut a, base, base + Vec3::new(k * 0.06, -0.12, -0.32), 0.06, s.bone);
+        }
+        mottle(&mut a, &s, 517);
+        legs.push((meshes.add(a.build().expect("Grabklaue")), Vec3::new(side * 0.5, 0.55, -0.6), if side > 0.0 { PI } else { 0.0 }, 0.55));
+        for (i, z) in [0.2f32, 0.95].into_iter().enumerate() {
+            let leg = leg_mesh(meshes, side, Vec3::new(0.3, -0.12, 0.05), Vec3::new(0.45, -0.5, 0.1), [0.12, 0.09, 0.06], &s, 517);
+            let phase = if (i == 0) == (side > 0.0) { 0.0 } else { PI };
+            legs.push((leg, Vec3::new(side * 0.45, 0.5, z), phase, 0.45));
+        }
+    }
+    AlienMeshes { body: finish(g, meshes).expect("Graber"), glow: finish(glow, meshes), legs, stride: 1.6, bob: 0.04 }
+}
+
+pub fn build_all(meshes: &mut Assets<Mesh>) -> [AlienMeshes; 4] {
+    [build_schwaermer(meshes), build_speier(meshes), build_koloss(meshes), build_graber(meshes)]
 }
 
 /// Modell eines Aliens unter `root` aufbauen
@@ -475,7 +530,7 @@ pub fn alien_waves(
     (colony, cfg): (Option<Res<crate::colony::Colony>>, Option<Res<crate::frame::MatchConfig>>),
     mut nests: Query<(Entity, &Transform, &mut Nest)>,
     guards: Query<(Entity, &NestGuard, &Transform, Has<AttackTarget>, Has<MoveTo>)>,
-    (busy, alive): (Query<(), With<AttackTarget>>, Query<(), With<Unit>>),
+    (busy, alive, under): (Query<(), With<AttackTarget>>, Query<(), With<Unit>>, Query<(), With<Burrowed>>),
     mut state: Local<(Option<(u32, u32)>, f32)>,
 ) {
     let (seen, tick) = &mut *state;
@@ -494,7 +549,12 @@ pub fn alien_waves(
         let k = cfg.as_deref().map_or(1.0, |c| difficulty_factor(c.difficulty));
         let size = ((crate::colony::wave_size(begun, &ai.pace) as f32 * hive_factor(&levels) * k).round() as usize).max(1);
         let (swarm, speier, koloss) = wave_mix(begun, size);
-        let kinds = std::iter::repeat_n(UnitKind::Koloss, koloss)
+        // Graber ersetzen einen Teil der Schwärmer (einer wiegt etwa zwei auf)
+        let graber = graber_count(begun, size);
+        let swarm = swarm.saturating_sub(2 * graber).max(3);
+        let targets = dig_targets(&snap);
+        let kinds = std::iter::repeat_n(UnitKind::Graber, if targets.is_empty() { 0 } else { graber })
+            .chain(std::iter::repeat_n(UnitKind::Koloss, koloss))
             .chain(std::iter::repeat_n(UnitKind::Speier, speier))
             .chain(std::iter::repeat_n(UnitKind::Schwaermer, swarm));
         let homes: Vec<Vec3> = nests.iter().map(|(_, t, _)| t.translation).collect();
@@ -506,7 +566,12 @@ pub fn alien_waves(
             let j = (i / points.len()) as f32;
             let a = j * 2.399;
             let pos = p + Vec3::new(a.cos(), 0.0, a.sin()) * (2.0 + 1.5 * j.sqrt());
-            members.push(crate::world::spawn_unit(&mut commands, &kit, ENEMY, kind, pos));
+            let e = crate::world::spawn_unit(&mut commands, &kit, ENEMY, kind, pos);
+            if kind == UnitKind::Graber {
+                // gräbt sich sofort ein; jeder nimmt sich ein anderes Gebäude vor, die inneren zuerst
+                commands.entity(e).insert((Burrowed { target: targets[i % targets.len()].0 }, Visibility::Hidden));
+            }
+            members.push(e);
         }
         let start_value = members.len() as f32;
         ai.wave = Some(crate::ai::Wave { members, phase: crate::ai::WavePhase::Advance, target: player_hq(), start_value, timer: 0.0 });
@@ -570,7 +635,7 @@ pub fn alien_waves(
         return;
     }
     for &e in &w.members {
-        if busy.contains(e) {
+        if busy.contains(e) || under.contains(e) {
             continue;
         }
         let Some(me) = snap.get(&e).map(|s| s.pos) else { continue };
@@ -580,6 +645,97 @@ pub fn alien_waves(
             commands.entity(e).insert((MoveTo(pos), AttackMove));
         }
     }
+}
+
+// ---------------------------------------------------------------- Graber
+
+/// Graber unter der Erde: unsichtbar, nicht angreifbar, zieht unter Mauern hindurch zum Ziel
+#[derive(Component)]
+pub struct Burrowed {
+    pub target: Entity,
+}
+
+/// Eingegrabener Graber in Reichweite eines eigenen Radars: Staubspur und Punkt auf der Minikarte
+#[derive(Component)]
+pub struct Detected;
+
+/// Tempo unter der Erde (m/s)
+pub const DIG_SPEED: f32 = 4.5;
+/// So nah am Gebäuderand taucht er auf
+const SURFACE_GAP: f32 = 1.5;
+
+/// Graber in Welle `n` mit `size` (ab der vierten Finsternis, höchstens vier)
+pub fn graber_count(n: u32, size: usize) -> usize {
+    if n < 4 { 0 } else { (size / 8).clamp(1, 4) }
+}
+
+/// Ziel eines Grabers: die Gebäude der Kolonie von innen nach außen (nah am HQ zuerst, hinter den Mauern)
+pub fn dig_targets(snap: &crate::units::Snapshot) -> Vec<(Entity, Vec3)> {
+    let mut list: Vec<(Entity, Vec3)> = snap.iter().filter(|(_, s)| s.team == PLAYER && s.is_building && !s.wall).map(|(e, s)| (*e, s.pos)).collect();
+    list.sort_by(|a, b| flat(a.1 - player_hq()).length().total_cmp(&flat(b.1 - player_hq()).length()));
+    list
+}
+
+/// Eingegrabene Graber ziehen geradeaus zum Ziel und tauchen am Gebäuderand auf. Fällt das Ziel,
+/// suchen sie das nächste Gebäude. Ein fertiges eigenes Radar ortet sie (Staub, Minikarte).
+#[allow(clippy::type_complexity)]
+pub fn dig(
+    mut commands: Commands,
+    time: Res<Time>,
+    snap: Res<crate::units::Snapshot>,
+    mut q: Query<(Entity, &mut Transform, &mut Heading, &mut Burrowed, Has<Detected>)>,
+    radars: Query<(&Transform, &Team, &Structure), (Without<Construction>, Without<Burrowed>)>,
+    mut fx: MessageWriter<crate::fx::FxEvent>,
+    mut puff: Local<f32>,
+) {
+    let dt = time.delta_secs();
+    *puff -= dt;
+    let dust = *puff <= 0.0;
+    if dust {
+        *puff = 0.25;
+    }
+    let eyes: Vec<Vec3> = radars.iter().filter(|(_, team, s)| **team == PLAYER && s.0 == BuildingKind::Radar).map(|(t, _, _)| t.translation).collect();
+    for (e, mut t, mut heading, mut b, detected) in &mut q {
+        let me = t.translation;
+        // Ziel weg: das nächste Gebäude der Kolonie
+        if snap.get(&b.target).is_none_or(|s| !s.is_building) {
+            match dig_targets(&snap).into_iter().min_by(|x, y| flat(x.1 - me).length().total_cmp(&flat(y.1 - me).length())) {
+                Some((next, _)) => b.target = next,
+                None => {
+                    surface(&mut commands, e, me, None, &mut fx);
+                    continue;
+                }
+            }
+        }
+        let Some(goal) = snap.get(&b.target) else { continue };
+        let to = flat(goal.pos - me);
+        let d = to.length();
+        if d < goal.radius + SURFACE_GAP + 1.1 {
+            surface(&mut commands, e, me, Some(b.target), &mut fx);
+            continue;
+        }
+        let dir = to / d.max(1e-3);
+        t.translation = crate::terrain::on_ground(me + dir * (DIG_SPEED * dt).min(d));
+        *heading = Heading::from_dir(dir);
+        t.rotation = Quat::from_rotation_y(heading.0);
+        let seen = eyes.iter().any(|r| flat(*r - me).length() < crate::fog::RADAR_SIGHT);
+        if seen && !detected {
+            commands.entity(e).insert(Detected);
+        } else if !seen && detected {
+            commands.entity(e).remove::<Detected>();
+        }
+        if seen && dust {
+            fx.write(crate::fx::FxEvent::Dust { pos: t.translation, size: 1.3 });
+        }
+    }
+}
+
+fn surface(c: &mut Commands, e: Entity, at: Vec3, target: Option<Entity>, fx: &mut MessageWriter<crate::fx::FxEvent>) {
+    c.entity(e).remove::<(Burrowed, Detected)>();
+    if let Some(t) = target {
+        c.entity(e).insert(AttackTarget(t));
+    }
+    fx.write(crate::fx::FxEvent::BuildDust { pos: at, radius: 1.8 });
 }
 
 /// Aliens haben keinen Turm: im Kampf dreht sich der ganze Körper zur Beute

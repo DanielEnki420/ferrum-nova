@@ -32,6 +32,8 @@ pub enum UnitKind {
     Speier,
     /// Alien: langsam, sehr zäh, zerschmettert im Nahkampf mit Flächenschaden
     Koloss,
+    /// Alien: gräbt sich ein, zieht unter Mauern hindurch und taucht an einem Gebäude auf
+    Graber,
 }
 
 /// Lage des drehbaren Aufbaus: Neigung, Höhe und Versatz des Drehpunkts in der Wanne
@@ -62,9 +64,9 @@ impl UnitKind {
         UnitKind::Pionier,
     ];
     /// Alien-Einheiten: nicht baubar, nicht in `ALL` (HUD, KI und Duell kennen nur die Fahrzeuge)
-    pub const ALIENS: [UnitKind; 3] = [UnitKind::Schwaermer, UnitKind::Speier, UnitKind::Koloss];
+    pub const ALIENS: [UnitKind; 4] = [UnitKind::Schwaermer, UnitKind::Speier, UnitKind::Koloss, UnitKind::Graber];
     /// Alle Typen in fester Reihenfolge für den Spielstand (nur hinten anfügen)
-    pub const SAVED: [UnitKind; 10] = [
+    pub const SAVED: [UnitKind; 11] = [
         UnitKind::Sammler,
         UnitKind::Spaeher,
         UnitKind::Panzer,
@@ -75,6 +77,7 @@ impl UnitKind {
         UnitKind::Speier,
         UnitKind::Koloss,
         UnitKind::Pionier,
+        UnitKind::Graber,
     ];
 
     /// Unbewaffnete Arbeitsfahrzeuge (zählen nicht zur Armee)
@@ -83,7 +86,7 @@ impl UnitKind {
     }
 
     pub fn is_alien(self) -> bool {
-        matches!(self, UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss)
+        matches!(self, UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss | UnitKind::Graber)
     }
 
     pub fn idx(self) -> usize {
@@ -101,6 +104,7 @@ impl UnitKind {
             UnitKind::Schwaermer => "Schwärmer",
             UnitKind::Speier => "Speier",
             UnitKind::Koloss => "Koloss",
+            UnitKind::Graber => "Graber",
         }
     }
     pub fn short_name(self) -> &'static str {
@@ -122,6 +126,7 @@ impl UnitKind {
             UnitKind::Schwaermer => [40, 0],
             UnitKind::Speier => [90, 30],
             UnitKind::Koloss => [300, 100],
+            UnitKind::Graber => [70, 30],
         }
     }
     pub fn build_time(self) -> f32 {
@@ -133,7 +138,7 @@ impl UnitKind {
             UnitKind::Bollwerk => 9.0,
             UnitKind::Haubitze => 8.0,
             UnitKind::Pionier => 5.0,
-            UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => 1.0,
+            UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss | UnitKind::Graber => 1.0,
         }
     }
     /// Schwere Typen lassen sich erst mit einer fertigen Fabrik bauen
@@ -150,7 +155,7 @@ impl UnitKind {
     }
     pub fn mount(self) -> Option<Mount> {
         match self {
-            UnitKind::Sammler | UnitKind::Pionier | UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss => None,
+            UnitKind::Sammler | UnitKind::Pionier | UnitKind::Schwaermer | UnitKind::Speier | UnitKind::Koloss | UnitKind::Graber => None,
             UnitKind::Panzer => Some(Mount { tilt: 0.0, y: 0.86, z: 0.1 }),
             UnitKind::Werfer => Some(Mount { tilt: 0.35, y: 1.05, z: 0.25 }),
             UnitKind::Spaeher => Some(Mount { tilt: 0.0, y: 1.08, z: 0.15 }),
@@ -168,6 +173,7 @@ impl UnitKind {
             UnitKind::Schwaermer => (0.9, 0.5),
             UnitKind::Speier => (1.6, 1.9),
             UnitKind::Koloss => (1.8, 1.2),
+            UnitKind::Graber => (1.2, 0.6),
             _ => (2.2, 1.05),
         }
     }
@@ -178,7 +184,7 @@ impl UnitKind {
             UnitKind::Bollwerk => Caliber::Heavy,
             UnitKind::Haubitze => Caliber::Artillery,
             UnitKind::Werfer => Caliber::Rocket,
-            UnitKind::Schwaermer => Caliber::Bite,
+            UnitKind::Schwaermer | UnitKind::Graber => Caliber::Bite,
             UnitKind::Speier => Caliber::Acid,
             UnitKind::Koloss => Caliber::Smash,
             _ => Caliber::Medium,
