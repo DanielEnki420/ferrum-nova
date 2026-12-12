@@ -321,8 +321,9 @@ pub struct NestBody;
 
 pub const NEST_HP: f32 = 1400.0;
 pub const NEST_RADIUS: f32 = 2.8;
-/// Wachstum je überstandener Finsternis und Obergrenze
-const NEST_GROWTH: f32 = 0.25;
+/// Wachstum je überstandener Finsternis und Obergrenze (volle Stärke nach acht Finsternissen,
+/// damit die Wellen gleichmäßig wachsen statt ab der vierten sprunghaft)
+const NEST_GROWTH: f32 = 0.125;
 const NEST_MAX: f32 = 2.0;
 /// So weit um ihr Nest greifen Wächter an, so weit verfolgen sie höchstens
 const GUARD_ALERT: f32 = 18.0;
@@ -408,6 +409,16 @@ pub fn hive_factor(levels: &[f32]) -> f32 {
     (0.25 + 0.75 * levels.iter().sum::<f32>() / nest_count() as f32).min(1.75)
 }
 
+/// Faktor auf die Wellengröße je Schwierigkeit, damit schon die ersten Wellen sich unterscheiden
+/// (abgestimmt mit `colony_balance` in sim_tests.rs)
+pub fn difficulty_factor(d: crate::frame::Difficulty) -> f32 {
+    match d {
+        crate::frame::Difficulty::Leicht => 0.8,
+        crate::frame::Difficulty::Normal => 1.0,
+        crate::frame::Difficulty::Schwer => 1.25,
+    }
+}
+
 /// Nester pulsieren und wachsen sichtbar mit ihrer Stärke
 pub fn pulse_nests(time: Res<Time>, nests: Query<&Nest>, mut bodies: Query<(&ChildOf, &mut Transform), With<NestBody>>) {
     let t = time.elapsed_secs();
@@ -461,7 +472,7 @@ pub fn alien_waves(
     outcome: Res<Outcome>,
     kit: Option<Res<ModelKit>>,
     snap: Res<crate::units::Snapshot>,
-    colony: Option<Res<crate::colony::Colony>>,
+    (colony, cfg): (Option<Res<crate::colony::Colony>>, Option<Res<crate::frame::MatchConfig>>),
     mut nests: Query<(Entity, &Transform, &mut Nest)>,
     guards: Query<(Entity, &NestGuard, &Transform, Has<AttackTarget>, Has<MoveTo>)>,
     (busy, alive): (Query<(), With<AttackTarget>>, Query<(), With<Unit>>),
@@ -480,7 +491,8 @@ pub fn alien_waves(
     if begun > *last_begun && crate::halkyon::until_next(clock) == 0.0 && begun <= goal {
         *last_begun = begun;
         let levels: Vec<f32> = nests.iter().map(|(_, _, n)| n.level).collect();
-        let size = ((crate::colony::wave_size(begun, &ai.pace) as f32 * hive_factor(&levels)).round() as usize).max(1);
+        let k = cfg.as_deref().map_or(1.0, |c| difficulty_factor(c.difficulty));
+        let size = ((crate::colony::wave_size(begun, &ai.pace) as f32 * hive_factor(&levels) * k).round() as usize).max(1);
         let (swarm, speier, koloss) = wave_mix(begun, size);
         let kinds = std::iter::repeat_n(UnitKind::Koloss, koloss)
             .chain(std::iter::repeat_n(UnitKind::Speier, speier))

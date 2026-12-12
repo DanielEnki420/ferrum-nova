@@ -1203,3 +1203,196 @@ fn guards_defend_their_nest() {
         assert_eq!(attacking > 0, alarm, "Abstand {dist}: {attacking} Wächter greifen an");
     }
 }
+
+/// Kolonie-Balance (zum Abstimmen, läuft nur auf Wunsch): ganze Kolonie-Partien auf der mittleren
+/// Karte gegen VAAR und gegen die Aliens, je Schwierigkeit. Der Spieler baut nichts selbst; er
+/// beginnt mit vier Türmen und drei Panzern und bekommt nach jeder Finsternis einen Turm und zwei
+/// Panzer dazu (wie ein Spieler, der stetig in die Abwehr steckt). Seine Panzer greifen jeden
+/// Gegner an, der dem HQ auf 35 m nahe kommt. Mit `RAID=1` zerstört er nach der dritten
+/// Finsternis das stärkste Nest (wie ein Spieler, der die Nester angreift). Je Welle: Wert der Angreifer,
+/// eigene Verluste und Zustand des HQ.
+/// `cargo test --release colony_balance -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore]
+fn colony_balance() {
+    use crate::frame::{Difficulty, MatchConfig};
+    use crate::halkyon::{finished, tick_clock, Eclipse, FIRST};
+    use crate::units::{auto_target, check_outcome, combat, deaths, production, projectiles};
+    let foe = std::env::var("FOE").unwrap_or_default();
+    let raid = std::env::var("RAID").is_ok_and(|v| v == "1");
+    let diffs: Vec<Difficulty> = match std::env::var("DIFF").as_deref() {
+        Ok("leicht") => vec![Difficulty::Leicht],
+        Ok("normal") => vec![Difficulty::Normal],
+        Ok("schwer") => vec![Difficulty::Schwer],
+        _ => Difficulty::ALL.to_vec(),
+    };
+    set_map_scale(1.5);
+    for aliens in [false, true] {
+        if (foe == "aliens" && !aliens) || (foe == "vaar" && aliens) {
+            continue;
+        }
+        for &d in &diffs {
+            let mut app = app();
+            let mut meshes = Assets::<Mesh>::default();
+            let mut mats = Assets::<StandardMaterial>::default();
+            let mut images = Assets::<Image>::default();
+            app.insert_resource(crate::fx::FxKit::new(&mut meshes, &mut mats, &mut images))
+                .insert_resource(Stock([[400, 150], [400, 150]]))
+                .insert_resource(Eclipse { clock: FIRST - crate::colony::BUILD_TIME, shade: 0.0 })
+                .insert_resource(crate::colony::Colony::new(true))
+                .insert_resource(MatchConfig { difficulty: d, kolonie: true, aliens, ..default() })
+                .add_message::<crate::audio::PlaySfx>();
+            {
+                let mut ai = app.world_mut().resource_mut::<AiState>();
+                ai.colony = true;
+                ai.aliens = aliens;
+                ai.next_attack = f32::INFINITY;
+                ai.wave_size = d.first_attack().1;
+                ai.pace = d.pace();
+            }
+            app.add_systems(
+                Update,
+                (
+                    tick_clock,
+                    (enemy_ai, crate::ai::ai_tactics, crate::aliens::alien_waves, enqueue_builds, place_buildings, construct).chain(),
+                    (snapshot, auto_target, combat, crate::aliens::face_prey, movement, separation, harvest, projectiles, production, crate::units::repair, deaths, check_outcome, crate::fx::update_collapse).chain(),
+                )
+                    .chain(),
+            );
+            spawn_hq(&mut app, PLAYER, player_hq());
+            spawn_fields(&mut app);
+            let ring = |i: usize, r: f32| {
+                let a = i as f32 * 2.399 - 0.8;
+                player_hq() + Vec3::new(a.cos(), 0.0, a.sin()) * r
+            };
+            let reinforce = |app: &mut App, turrets: std::ops::Range<usize>, tanks: std::ops::Range<usize>| {
+                app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+                    let mut c = world.commands();
+                    for i in turrets {
+                        let e = crate::construction::spawn_structure(&mut c, &kit, PLAYER, BuildingKind::Geschuetzturm, ring(i, 13.0 + (i / 6) as f32 * 4.0), None);
+                        let hp = BuildingKind::Geschuetzturm.hp();
+                        c.entity(e).remove::<Construction>().insert(Health { hp, max: hp });
+                    }
+                    for i in tanks {
+                        crate::world::spawn_unit(&mut c, &kit, PLAYER, UnitKind::Panzer, ring(i, 8.0));
+                    }
+                });
+                app.world_mut().flush();
+            };
+            reinforce(&mut app, 0..4, 0..3);
+            if aliens {
+                app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| crate::aliens::spawn_nests(&mut world.commands(), &kit));
+            } else {
+                spawn_hq(&mut app, ENEMY, enemy_hq());
+                app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+                    let mut c = world.commands();
+                    for i in 0..2 {
+                        crate::world::spawn_unit(&mut c, &kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - i as f32 * 2.8, 0.0, 7.0));
+                    }
+                    for i in 0..3 {
+                        crate::world::spawn_unit(&mut c, &kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - i as f32 * 2.8, 0.0, 1.0));
+                    }
+                });
+            }
+            app.world_mut().flush();
+            let value = |k: [u32; 2]| (k[0] + k[1]) as f32;
+            let player_value = |w: &mut World| {
+                let units: f32 = w.query::<(&Team, &Unit)>().iter(w).filter(|(t, _)| **t == PLAYER).map(|(_, u)| value(u.kind.cost())).sum();
+                let towers: f32 = w.query::<(&Team, &Structure)>().iter(w).filter(|(t, _)| **t == PLAYER).map(|(_, s)| value(s.0.cost())).sum();
+                units + towers
+            };
+            let (mut seen_finished, mut added) = (0, 4usize);
+            let mut wave_start: Option<(f32, f32, usize, f32)> = None;
+            let mut lines = Vec::new();
+            for step in 0..36_000 {
+                app.update();
+                if step % 10 != 0 {
+                    continue;
+                }
+                let w = app.world_mut();
+                let clock = w.resource::<Eclipse>().clock;
+                let wave = w.resource::<AiState>().wave.as_ref().map(|wv| wv.members.clone());
+                match (&wave, wave_start) {
+                    (Some(m), None) => {
+                        let sent: f32 = m.iter().filter_map(|e| w.get::<Unit>(*e)).map(|u| value(u.kind.cost())).sum();
+                        let hq = w.query::<(&Team, &Health, &Hq)>().iter(w).find(|(t, ..)| **t == PLAYER).map_or(0.0, |(_, h, _)| h.hp);
+                        if sent > 0.0 {
+                            wave_start = Some((clock, sent, m.len(), player_value(w) + hq));
+                            let mut mix = std::collections::BTreeMap::new();
+                            for u in m.iter().filter_map(|e| w.get::<Unit>(*e)) {
+                                *mix.entry(u.kind.name()).or_insert(0) += 1;
+                            }
+                            let army: Vec<_> = w.query::<(&Team, &Unit)>().iter(w).filter(|(t, u)| **t == ENEMY && u.kind != UnitKind::Sammler).map(|(_, u)| u.kind.name()).collect();
+                            lines.push(format!("  ab {clock:>5.0} s: {mix:?}, Gegner gesamt {}", army.len()));
+                        }
+                    }
+                    (None, Some((t0, sent, n, before))) => {
+                        let hq = w.query::<(&Team, &Health, &Hq)>().iter(w).find(|(t, ..)| **t == PLAYER).map_or(0.0, |(_, h, _)| h.hp);
+                        let lost = before - player_value(w) - hq;
+                        lines.push(format!(
+                            "  Welle {:>2}: {n:>2} Einheiten, Wert {sent:>5.0}, Kampf {:>4.0} s, Verlust {lost:>5.0}, HQ {hq:>4.0}",
+                            crate::halkyon::begun(t0),
+                            clock - t0
+                        ));
+                        wave_start = None;
+                    }
+                    _ => {}
+                }
+                // einfache Verteidigung: freie Panzer greifen den nächsten Gegner nahe am HQ an
+                if step % 20 == 0 {
+                    let enemies: Vec<(Entity, Vec3)> = w
+                        .query::<(Entity, &Team, &Transform, &Unit)>()
+                        .iter(w)
+                        .filter(|(_, t, tf, _)| **t == ENEMY && flat(tf.translation).distance(flat(player_hq())) < 35.0)
+                        .map(|(e, _, tf, _)| (e, tf.translation))
+                        .collect();
+                    let idle: Vec<(Entity, Vec3)> = w
+                        .query_filtered::<(Entity, &Team, &Transform), (With<Unit>, Without<AttackTarget>)>()
+                        .iter(w)
+                        .filter(|(_, t, _)| **t == PLAYER)
+                        .map(|(e, _, tf)| (e, tf.translation))
+                        .collect();
+                    for (e, p) in idle {
+                        if let Some((t, _)) = enemies.iter().min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p))) {
+                            w.entity_mut(e).insert(AttackTarget(*t));
+                        }
+                    }
+                }
+                let f = finished(clock);
+                if f > seen_finished {
+                    seen_finished = f;
+                    reinforce(&mut app, added..added + 1, added * 2..added * 2 + 2);
+                    added += 1;
+                    if raid && f == 3 {
+                        let w = app.world_mut();
+                        let nest = w.query::<(Entity, &crate::aliens::Nest)>().iter(w).max_by(|a, b| a.1.level.total_cmp(&b.1.level)).map(|(e, _)| e);
+                        if let Some(e) = nest {
+                            w.get_mut::<Health>(e).unwrap().hp = 0.0;
+                        }
+                    }
+                }
+                let w = app.world_mut();
+                if *w.resource::<Outcome>() != Outcome::Running || crate::halkyon::finished(w.resource::<Eclipse>().clock) >= crate::colony::GOAL {
+                    break;
+                }
+            }
+            let w = app.world_mut();
+            let outcome = *w.resource::<Outcome>();
+            let clock = w.resource::<Eclipse>().clock;
+            if let Some((t0, sent, n, _)) = wave_start {
+                lines.push(format!("  Welle {:>2}: {n:>2} Einheiten, Wert {sent:>5.0}, Ende nach {:>4.0} s ({outcome:?})", crate::halkyon::begun(t0), clock - t0));
+            }
+            let nests: Vec<f32> = w.query::<&crate::aliens::Nest>().iter(w).map(|n| n.level).collect();
+            println!(
+                "{} {:7}: {outcome:?} nach Finsternis {}, Nester {nests:?}",
+                if aliens { "Aliens" } else { "VAAR  " },
+                d.name(),
+                crate::halkyon::begun(clock)
+            );
+            for l in lines {
+                println!("{l}");
+            }
+        }
+    }
+    set_map_scale(1.0);
+}
