@@ -66,7 +66,8 @@ fn sammler_unloads_at_refinery() {
         Structure(BuildingKind::Raffinerie),
         Depot,
     ));
-    let start = Vec3::new(-17.0, 0.0, 17.0);
+    // gut 11 m vor der Raffinerie, außerhalb der Abladeschwelle
+    let start = Vec3::new(-13.0, 0.0, 13.0);
     let sammler = app
         .world_mut()
         .spawn((
@@ -1607,4 +1608,205 @@ fn graber_digs_under_walls_and_surfaces() {
     // ab der vierten Finsternis gehören Graber zur Welle
     assert_eq!(crate::aliens::graber_count(3, 20), 0);
     assert!(crate::aliens::graber_count(4, 20) >= 1);
+}
+
+/// Hänger suchen (läuft nur auf Wunsch): eine Partie mit Wegsuche und Spielerangriffen; meldet
+/// Einheiten, die mit Fahr- oder Angriffsbefehl 10 s lang kaum vorankommen.
+/// `cargo test --release stuck_units_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn stuck_units_report() {
+    use crate::orders::{follow_orders, issue_group_move, Member};
+    use crate::units::{auto_target, combat};
+    use crate::world::spawn_unit;
+    use std::collections::HashMap as Map;
+    for (seed, diff) in [crate::frame::Difficulty::Leicht, crate::frame::Difficulty::Normal].into_iter().enumerate() {
+        let mut app = match_app(Some(diff));
+        app.init_resource::<crate::nav::NavGrid>().init_resource::<crate::nav::PathQueue>();
+        app.add_systems(Update, crate::nav::update_grid.after(snapshot).before(auto_target));
+        app.add_systems(Update, (follow_orders, crate::nav::plan_paths).chain().after(combat).before(movement));
+        app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            let kinds = [UnitKind::Panzer, UnitKind::Panzer, UnitKind::Werfer, UnitKind::Werfer, UnitKind::Bollwerk, UnitKind::Haubitze, UnitKind::Spaeher, UnitKind::Panzer];
+            for (i, k) in kinds.iter().enumerate() {
+                spawn_unit(&mut c, &kit, PLAYER, *k, player_hq() + Vec3::new(-6.0 + (i % 4) as f32 * 3.0, 0.0, 8.0 + (i / 4) as f32 * 3.0));
+            }
+        });
+        app.world_mut().flush();
+        let mut last: Map<Entity, Vec3> = Map::new();
+        let mut stuck: Map<String, u32> = Map::new();
+        let mut examples: Vec<String> = Vec::new();
+        for step in 0..9000 {
+            // Spieler: ab 2 min alle 60 s Angriffsmarsch der ganzen Armee aufs gegnerische HQ
+            if step >= 1200 && step % 600 == 0 {
+                let mut q = app.world_mut().query::<(Entity, &Transform, &Team, &Unit, Has<Weapon>, Has<Harvester>)>();
+                let ms: Vec<Member> = q
+                    .iter(app.world())
+                    .filter(|(_, _, t, u, w, _)| **t == PLAYER && *w && !u.kind.is_worker())
+                    .map(|(e, t, _, u, w, h)| Member { e, pos: t.translation, speed: u.speed, radius: u.radius, armed: w, harvester: h })
+                    .collect();
+                if !ms.is_empty() {
+                    let mut c = app.world_mut().commands();
+                    issue_group_move(&mut c, &ms, enemy_hq(), None, crate::orders::MoveKind::AttackMove, false);
+                    app.world_mut().flush();
+                }
+            }
+            app.update();
+            if *app.world().resource::<Outcome>() != Outcome::Running {
+                println!("seed {seed}: Ende nach {} s: {:?}", step / 10, app.world().resource::<Outcome>());
+                break;
+            }
+            if step % 100 != 0 {
+                continue;
+            }
+            // gerade erteilte Befehle nicht als Hänger zählen
+            if step >= 1200 && step % 600 == 0 {
+                last.clear();
+            }
+            let snap_pos: Map<Entity, (Vec3, f32, bool, bool, Team)> = {
+                let mut q = app.world_mut().query::<(Entity, &Transform, &Team, Option<&Building>, Option<&Structure>, Option<&Unit>)>();
+                q.iter(app.world())
+                    .map(|(e, t, team, b, s, u)| {
+                        let wall = s.is_some_and(|s| matches!(s.0, BuildingKind::Mauer | BuildingKind::Tor));
+                        (e, (t.translation, b.map_or(u.map_or(1.0, |u| u.radius), |b| b.radius), b.is_some(), wall, *team))
+                    })
+                    .collect()
+            };
+            let now_units: Vec<(Entity, Vec3)> = {
+                let mut q = app.world_mut().query_filtered::<(Entity, &Transform), With<Unit>>();
+                q.iter(app.world()).map(|(e, t)| (e, t.translation)).collect()
+            };
+            let now_units: Vec<(&Entity, &Vec3)> = now_units.iter().map(|(e, p)| (e, p)).collect();
+            let mut q = app.world_mut().query::<(Entity, &Transform, &Team, &Unit, Option<&MoveTo>, Option<&AttackTarget>, Option<&Weapon>, Option<&crate::nav::Path>, Has<AttackMove>, Option<&crate::ai::AiRole>)>();
+            let mut now: Map<Entity, Vec3> = Map::new();
+            for (e, t, team, u, mv, atk, w, path, amove, role) in q.iter(app.world()) {
+                now.insert(e, t.translation);
+                // Sammler fahren in ~10 s eine ganze Runde: im 10-s-Fenster kein Maß für Hänger
+                if (mv.is_none() && atk.is_none()) || u.kind == UnitKind::Sammler {
+                    continue;
+                }
+                let Some(prev) = last.get(&e) else { continue };
+                if flat(t.translation).distance(flat(*prev)) > 1.0 {
+                    continue;
+                }
+                let (what, detail) = match (atk, w) {
+                    (Some(a), Some(w)) => {
+                        let Some((tp, tr, tb, tw, _)) = snap_pos.get(&a.0) else { continue };
+                        let d = flat(*tp).distance(flat(t.translation)) - tr;
+                        if d <= w.range {
+                            continue; // schießt
+                        }
+                        let tk = if *tw { "Mauer" } else if *tb { "Gebäude" } else { "Einheit" };
+                        (format!("Angriff auf {tk}{}", if amove { " (Marsch)" } else { "" }), format!("Abstand {d:.1} > Reichweite {:.1}", w.range))
+                    }
+                    _ => {
+                        let g = mv.map(|m| m.0).unwrap_or_default();
+                        (format!("Fahrt{}", if amove { " (Marsch)" } else { "" }), format!("Ziel {:.1} m entfernt", flat(g).distance(flat(t.translation))))
+                    }
+                };
+                let who = format!("{} {:?}{}", if *team == PLAYER { "Spieler" } else { "KI" }, u.kind, role.map_or(String::new(), |r| format!(" [{r:?}]")));
+                let key = format!("{who}: {what}");
+                *stuck.entry(key.clone()).or_default() += 1;
+                if examples.len() < 40 {
+                    let near = snap_pos
+                        .values()
+                        .filter(|(_, _, b, _, _)| *b)
+                        .map(|(bp, br, _, wall, bt)| (flat(*bp).distance(flat(t.translation)) - br, *wall, *bt == *team))
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map_or(String::new(), |(d, w, own)| format!(", nächstes {}{} {d:.1} m", if own { "eigenes " } else { "fremdes " }, if w { "Mauerstück" } else { "Gebäude" }));
+                    let crowd = now_units.iter().filter(|(oe, op)| **oe != e && flat(**op).distance(flat(t.translation)) < 3.5).count();
+                    let p = path.map_or("kein Weg".to_string(), |p| format!("Weg {} Ecken, erreichbar {}", p.corners.len(), p.reached)) + &near + &format!(", {crowd} Einheiten in 3,5 m");
+                    examples.push(format!("  t={:>4}s {key}, {detail}, bei ({:.0},{:.0}), {p}", step / 10, t.translation.x, t.translation.z));
+                }
+            }
+            last = now;
+        }
+        println!("seed {seed}: Hänger (je 10-s-Fenster):");
+        let mut list: Vec<_> = stuck.into_iter().collect();
+        list.sort_by_key(|e| std::cmp::Reverse(e.1));
+        for (k, n) in list.iter().take(20) {
+            println!("  {n:>4} × {k}");
+        }
+        for ex in &examples {
+            println!("{ex}");
+        }
+    }
+}
+
+/// Nahkämpfer erreichen Gebäude: Das Wegnetz lässt sie nur bis kurz vor den Rand, ihre Reichweite
+/// muss trotzdem genügen. Sonst stehen sie vor dem Ziel und greifen nie an.
+#[test]
+fn melee_units_reach_buildings() {
+    use crate::units::{combat, projectiles};
+    use crate::world::spawn_unit;
+    for kind in [UnitKind::Schwaermer, UnitKind::Graber, UnitKind::Koloss, UnitKind::Panzer] {
+        let mut app = nav_app();
+        app.add_systems(Update, (combat, projectiles).chain().after(snapshot).before(movement));
+        spawn_hq(&mut app, PLAYER, player_hq());
+        let hq = {
+            let mut q = app.world_mut().query_filtered::<Entity, With<Hq>>();
+            q.single(app.world()).unwrap()
+        };
+        let e = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            let e = spawn_unit(&mut c, &kit, ENEMY, kind, player_hq() + Vec3::new(18.0, 0.0, -14.0));
+            c.entity(e).insert(AttackTarget(hq));
+            e
+        });
+        app.world_mut().flush();
+        for _ in 0..300 {
+            app.update();
+        }
+        let hp = app.world().get::<Health>(hq).unwrap().hp;
+        let d = flat(pos_of(&app, e)).distance(flat(player_hq())) - 4.8;
+        assert!(hp < 3000.0, "{kind:?} greift das HQ nicht an: steht {d:.2} m vor dem Rand");
+    }
+}
+
+/// Ein Zielpunkt dicht an einem Gebäude ist nicht ganz erreichbar: die Einheit hält trotzdem an,
+/// statt endlos gegen den Rand zu schieben
+#[test]
+fn unit_stops_when_goal_is_hugging_a_building() {
+    let mut app = nav_app();
+    let b = Vec3::new(0.0, 0.0, 0.0);
+    app.world_mut().spawn((Transform::from_translation(terrain::on_ground(b)), ENEMY, Health { hp: 500.0, max: 500.0 }, Building { radius: 3.0 }, Structure(BuildingKind::Fabrik)));
+    let tank = unit(&mut app, ENEMY, UnitKind::Werfer, Vec3::new(14.0, 0.0, 0.0), 1.0);
+    app.world_mut().entity_mut(tank).insert(MoveTo(Vec3::new(3.6, 0.0, 0.0)));
+    for _ in 0..150 {
+        app.update();
+    }
+    let d = flat(pos_of(&app, tank)).distance(Vec3::new(3.6, 0.0, 0.0));
+    assert!(app.world().get::<MoveTo>(tank).is_none(), "schiebt nach 15 s noch ({d:.1} m vor dem Ziel)");
+    assert!(d < 3.6, "hält zu früh an: {d:.1} m");
+}
+
+/// Fernkämpfer greifen ein Gebäude hinter einem anderen an: sie fahren an den Rand heran, bis sie in
+/// Reichweite sind, statt am gesperrten Mittelpunkt knapp außer Reichweite hängen zu bleiben
+#[test]
+fn ranged_units_reach_building_targets() {
+    use crate::units::{combat, projectiles};
+    use crate::world::spawn_unit;
+    for kind in [UnitKind::Werfer, UnitKind::Panzer, UnitKind::Haubitze, UnitKind::Schwaermer] {
+        let mut app = nav_app();
+        app.add_systems(Update, (combat, projectiles).chain().after(snapshot).before(movement));
+        // Ziel hinter einem großen eigenen Gebäude (aus Sicht der Angreifer)
+        spawn_hq(&mut app, PLAYER, Vec3::new(0.0, 0.0, 0.0));
+        let target = app
+            .world_mut()
+            .spawn((Transform::from_translation(terrain::on_ground(Vec3::new(-9.0, 0.0, 0.0))), PLAYER, Health { hp: 600.0, max: 600.0 }, Building { radius: 2.5 }, Structure(BuildingKind::Fabrik)))
+            .id();
+        let e = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            let e = spawn_unit(&mut c, &kit, ENEMY, kind, Vec3::new(40.0, 0.0, 3.0));
+            c.entity(e).insert(AttackTarget(target));
+            e
+        });
+        app.world_mut().flush();
+        for _ in 0..400 {
+            app.update();
+        }
+        let hp = app.world().get::<Health>(target).map_or(0.0, |h| h.hp);
+        let p = pos_of(&app, e);
+        assert!(hp < 600.0, "{kind:?} trifft das Gebäude nicht, steht bei ({:.1},{:.1})", p.x, p.z);
+    }
 }

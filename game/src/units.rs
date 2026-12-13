@@ -280,7 +280,15 @@ pub fn movement(
                     // Stellung halten: nicht nachfahren, Ziel aufgeben
                     commands.entity(e).remove::<AttackTarget>();
                 } else if out_of_range {
-                    goal = Some((flat(tgt.pos), 0.0));
+                    // Gebäude: den nächsten Punkt am Rand ansteuern, nicht die (gesperrte) Mitte;
+                    // sonst endet der Weg irgendwo am Rand, womöglich knapp außer Reichweite
+                    let aim = if tgt.is_building {
+                        let away = (me - flat(tgt.pos)).normalize_or(Vec3::X);
+                        flat(tgt.pos) + away * (tgt.radius + (w.range * 0.5).min(unit.radius + 0.5))
+                    } else {
+                        flat(tgt.pos)
+                    };
+                    goal = Some((aim, 0.0));
                 }
             }
         if !engaged
@@ -290,7 +298,10 @@ pub fn movement(
         let Some((g, arrive)) = goal else { continue };
         let d = (g - me).length();
         if d <= arrive.max(0.05) {
-            commands.entity(e).remove::<(MoveTo, AttackMove, GroupSpeed)>();
+            // im Gefecht entscheidet die Reichweite, nicht der Zielpunkt
+            if !engaged {
+                commands.entity(e).remove::<(MoveTo, AttackMove, GroupSpeed)>();
+            }
             continue;
         }
         // Wegfindung: der nächsten Ecke des Weges folgen; ohne Weg geradeaus, bis er berechnet ist
@@ -323,6 +334,12 @@ pub fn movement(
                     } else {
                         p.stuck += dt;
                         if p.stuck > 1.5 {
+                            // kurz vor dem Ziel, aber ein Gebäude oder Nachbarn lassen nicht näher heran:
+                            // als angekommen gelten, statt endlos weiterzuschieben
+                            if !engaged && d < unit.radius * 2.0 + 1.0 {
+                                commands.entity(e).remove::<(MoveTo, AttackMove, GroupSpeed)>();
+                                continue;
+                            }
                             p.stuck = 0.0;
                             p.best = dc;
                             queue.request(e, g);
@@ -433,6 +450,8 @@ pub fn turret_aim(
     }
 }
 
+/// Abladen ab diesem Abstand zum Rand der Abladestelle
+pub const UNLOAD_REACH: f32 = 3.2;
 /// Sammler fliehen vor bewaffneten Gegnern in diesem Umkreis
 pub const HARVEST_FLEE: f32 = 13.0;
 /// Felder mit bewaffneten Gegnern in diesem Umkreis gelten als gefährlich
@@ -596,7 +615,9 @@ pub fn harvest(
             }
             HarvestState::Returning => {
                 let Some((dp, dr)) = depot else { continue };
-                if me.distance(dp) < dr + 1.8 {
+                // Das Wegnetz lässt Fahrzeuge nur bis etwa Gebäuderand + eigene Breite heran; die
+                // Schwelle muss darüber liegen, sonst wartet der Sammler vor dem HQ auf einen Schubs
+                if me.distance(dp) < dr + UNLOAD_REACH {
                     let load = if *team == ENEMY { (h.cargo as f32 * ai_income).round() as u32 } else { h.cargo };
                     stock.0[team.0 as usize][h.cargo_kind.idx()] += load;
                     if let Some(s) = stats.as_mut() {
