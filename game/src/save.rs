@@ -381,10 +381,16 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 
 // ---------------------------------------------------------------- Ablage
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn file(key: &str) -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(std::path::PathBuf::from(home).join(".ferrum-nova").join(format!("{key}.sav")))
+}
+
+/// Tests legen ihre Stände in einen eigenen Ordner, nie zu den echten Spielständen
+#[cfg(all(not(target_arch = "wasm32"), test))]
+fn file(key: &str) -> Option<std::path::PathBuf> {
+    Some(std::env::temp_dir().join(format!("ferrum-nova-test-{}", std::process::id())).join(format!("{key}.sav")))
 }
 
 fn store_get(key: &str) -> Option<String> {
@@ -695,6 +701,16 @@ pub fn save_game(
         commands.remove_resource::<SaveWanted>();
     }
     let Some(c) = colony.filter(|c| c.active) else { return };
+    // Wellentest (`?welle=N`): weder speichern noch automatisch sichern noch nach einem Sieg
+    // löschen, die echten Spielstände bleiben unangetastet
+    if cfg.welle > 0 {
+        if manual {
+            for mut t in &mut status {
+                **t = "Im Wellentest wird nicht gespeichert, deine Spielstände bleiben unverändert.".to_string();
+            }
+        }
+        return;
+    }
     if *outcome == Outcome::Won {
         if !*won {
             *won = true;
@@ -784,6 +800,45 @@ mod tests {
             aliens: true,
             nests: Some(vec![(Vec3::new(60.0, 0.5, -60.0), 900.0, 1.5)]),
         }
+    }
+
+    /// Speichern im Pausemenü, Autosave nach einer Finsternis und Sieg nacheinander durchspielen;
+    /// gibt die beiden Speicherplätze danach zurück
+    fn play_saves(welle: u32) -> (Option<String>, Option<String>) {
+        store_set(KEY, "echter-stand").unwrap();
+        store_set(BACKUP, "echte-sicherung").unwrap();
+        let mut app = App::new();
+        app.insert_resource(MatchConfig { kolonie: true, aliens: true, welle, ..default() })
+            .insert_resource(Colony::new(true))
+            .insert_resource(Eclipse::default())
+            .insert_resource(AiState::default())
+            .insert_resource(Outcome::Running)
+            .insert_resource(Stock([[500, 100], [0, 0]]))
+            .insert_resource(Stats::default())
+            .add_systems(Update, save_game);
+        // Pausemenü: „Speichern"
+        app.world_mut().insert_resource(SaveWanted);
+        app.update();
+        // Finsternis überstanden: Autosave
+        app.world_mut().resource_mut::<Eclipse>().clock = halkyon::start_of(2) - 1.0;
+        app.update();
+        // Sieg: Stand löschen
+        *app.world_mut().resource_mut::<Outcome>() = Outcome::Won;
+        app.update();
+        (store_get(KEY), store_get(BACKUP))
+    }
+
+    #[test]
+    fn wave_test_leaves_save_slots_alone() {
+        // Gegenprobe ohne Wellentest: Speichern belegt beide Plätze, der Sieg löscht sie
+        assert_eq!(play_saves(0), (None, None), "normale Partie speichert und löscht nach dem Sieg");
+        // Wellentest: beide Plätze unverändert
+        assert_eq!(
+            play_saves(4),
+            (Some("echter-stand".to_string()), Some("echte-sicherung".to_string())),
+            "Wellentest darf die echten Spielstände nicht anfassen"
+        );
+        delete();
     }
 
     #[test]
