@@ -486,10 +486,11 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Pionier (Taste Y): Bauen weit weg von der Basis, Baustellen wachsen doppelt so schnell, er repariert Gebäude.",
-    "Radar (Taste Ü): deckt 55 m Nebel auf und zeigt anrückende Gegner früh.",
-    "Neues Alien: Der Graber gräbt sich unter Mauern hindurch, nur das Radar ortet ihn.",
-    "Aliens: Wellenstärke passt sich dem Schwierigkeitsgrad an, Nester wachsen langsamer.",
+    "Sammler arbeiten schlauer: kurze Wege zur Abladestelle, verteilen sich auf die Felder, fliehen vor Angreifern.",
+    "Pionier: Rechtsklick auf ein eigenes Gebäude schickt ihn hin, dort repariert er oder baut schneller.",
+    "Radar: Beim Platzieren zeigt ein Kreis, wie weit es später blickt.",
+    "Graber: heller und mit Erdfontäne beim Auftauchen, auch in der Finsternis gut zu sehen.",
+    "Bauleiste in zwei Reihen: alle Knöpfe passen auch auf kleine Bildschirme.",
 ];
 #[derive(Component)]
 pub struct DiffHint;

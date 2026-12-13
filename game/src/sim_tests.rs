@@ -132,6 +132,78 @@ fn sammler_switches_to_the_scarce_resource_after_unloading() {
     assert_eq!(run(false), ResKind::Plasma, "befohlen: bleibt am Plasma");
 }
 
+fn spawn_node(app: &mut App, pos: Vec3, kind: ResKind) -> Entity {
+    app.world_mut().spawn((Transform::from_translation(terrain::on_ground(pos)), ResourceNode { kind, amount: 2000, max: 2000 })).id()
+}
+
+fn node_of(app: &App, e: Entity) -> Option<Entity> {
+    app.world().get::<Harvester>(e).unwrap().node
+}
+
+/// Mehrere Sammler verteilen sich auf gleich gute Felder statt alle auf dasselbe
+#[test]
+fn sammler_spread_over_fields() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, harvest);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let a = spawn_node(&mut app, player_hq() + Vec3::new(20.0, 0.0, 0.0), ResKind::Ferrit);
+    let b = spawn_node(&mut app, player_hq() + Vec3::new(0.0, 0.0, -20.0), ResKind::Ferrit);
+    let crew: Vec<Entity> = (0..4).map(|i| unit(&mut app, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(i as f32, 0.0, 6.0), 1.0)).collect();
+    app.update();
+    let on = |n: Entity| crew.iter().filter(|e| node_of(&app, **e) == Some(n)).count();
+    assert_eq!((on(a), on(b)), (2, 2), "Sammler nicht verteilt");
+}
+
+/// Das Feld zählt nach dem Weg zur nächsten Abladestelle: lieber das Feld an der Raffinerie als
+/// das, das gerade am nächsten liegt, aber weit von jeder Abladestelle entfernt ist
+#[test]
+fn sammler_prefer_fields_near_a_depot() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, harvest);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let refinery = player_hq() + Vec3::new(60.0, 0.0, 0.0);
+    app.world_mut().spawn((Transform::from_translation(refinery), PLAYER, Building { radius: 3.3 }, Depot));
+    let at_refinery = spawn_node(&mut app, refinery + Vec3::new(0.0, 0.0, 7.0), ResKind::Ferrit);
+    // 30 m vom Sammler, aber ebenso weit von HQ und Raffinerie
+    let lonely = spawn_node(&mut app, player_hq() + Vec3::new(30.0, 0.0, -30.0), ResKind::Ferrit);
+    let sammler = unit(&mut app, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(30.0, 0.0, 0.0), 1.0);
+    app.update();
+    assert_ne!(node_of(&app, sammler), Some(lonely), "nimmt das abgelegene Feld");
+    assert_eq!(node_of(&app, sammler), Some(at_refinery));
+}
+
+/// Sammler brechen das Abbauen ab, wenn bewaffnete Gegner nahen, und meiden danach umkämpfte Felder
+#[test]
+fn sammler_flee_and_avoid_danger() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, harvest);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let near = spawn_node(&mut app, player_hq() + Vec3::new(18.0, 0.0, 0.0), ResKind::Ferrit);
+    let far = spawn_node(&mut app, player_hq() + Vec3::new(0.0, 0.0, -35.0), ResKind::Ferrit);
+    let sammler = unit(&mut app, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(16.0, 0.0, 0.0), 1.0);
+    app.world_mut().get_mut::<Harvester>(sammler).unwrap().node = Some(near);
+    app.world_mut().get_mut::<Harvester>(sammler).unwrap().state = HarvestState::Mining(0.5);
+    let raider = unit(&mut app, ENEMY, UnitKind::Panzer, player_hq() + Vec3::new(24.0, 0.0, 0.0), 1.0);
+    app.update();
+    let h = app.world().get::<Harvester>(sammler).unwrap();
+    assert_eq!((h.state, h.node), (HarvestState::Idle, None), "flieht nicht");
+    let to = app.world().get::<MoveTo>(sammler).expect("fährt nicht weg").0;
+    assert!(flat(to).distance(flat(player_hq())) < 1.0, "flieht nicht zum HQ");
+    // an der Basis angekommen: das umkämpfte Feld meiden
+    app.world_mut().entity_mut(sammler).remove::<MoveTo>();
+    app.world_mut().get_mut::<Transform>(sammler).unwrap().translation = player_hq() + Vec3::new(5.0, 0.0, 5.0);
+    app.update();
+    assert_eq!(node_of(&app, sammler), Some(far), "fährt zurück ins Gefecht");
+    // Gegner weg: wieder das nahe Feld
+    app.world_mut().despawn(raider);
+    app.world_mut().get_mut::<Harvester>(sammler).unwrap().state = HarvestState::Idle;
+    app.update();
+    assert_eq!(node_of(&app, sammler), Some(near));
+}
+
 /// Eine Raffinerie im Bau nimmt noch nichts an: dann geht es zum HQ
 #[test]
 fn unfinished_refinery_is_ignored() {

@@ -433,6 +433,16 @@ pub fn turret_aim(
     }
 }
 
+/// Sammler fliehen vor bewaffneten Gegnern in diesem Umkreis
+pub const HARVEST_FLEE: f32 = 13.0;
+/// Felder mit bewaffneten Gegnern in diesem Umkreis gelten als gefährlich
+const HARVEST_DANGER: f32 = 18.0;
+/// Aufschläge bei der Feldwahl (in Metern Fahrweg)
+const CROWD_COST: f32 = 10.0;
+const DANGER_COST: f32 = 200.0;
+const WRONG_KIND_COST: f32 = 35.0;
+
+#[allow(clippy::too_many_arguments)]
 pub fn harvest(
     mut commands: Commands,
     time: Res<Time>,
@@ -443,8 +453,20 @@ pub fn harvest(
     (cfg, mut stats, rules): (Option<Res<crate::frame::MatchConfig>>, Option<ResMut<crate::frame::Stats>>, Option<Res<crate::sim::SimRules>>),
     ids: Query<(Entity, Option<&NetId>), With<Harvester>>,
     research: Option<Res<crate::research::Research>>,
+    armed: Query<(&Transform, &Team), (With<Weapon>, Without<Construction>, Without<crate::aliens::Burrowed>, Without<Harvester>)>,
 ) {
     let dt = time.delta_secs();
+    // Bewaffnete Objekte (Einheiten und Türme); Sammler meiden ihre Nähe
+    let threats: Vec<(Team, Vec3)> = armed.iter().map(|(t, team)| (*team, flat(t.translation))).collect();
+    let danger = |team: Team, p: Vec3, r: f32| threats.iter().any(|(tt, tp)| *tt != team && tp.distance(p) < r);
+    // Belegung der Felder je Team: verteilt die Sammler auf mehrere Felder
+    let mut crowd: HashMap<(u8, Entity), u32> = HashMap::default();
+    for (_, h, _, team, _) in &harvesters {
+        if let Some(n) = h.node {
+            *crowd.entry((team.0, n)).or_default() += 1;
+        }
+    }
+    let own_depots: Vec<(Team, Vec3, f32)> = depots.iter().map(|(t, team, b)| (*team, flat(t.translation), b.radius)).collect();
     // Schwierigkeit: die Gegner-KI bekommt mehr oder weniger je Ladung
     let ai_income = if rules.is_some_and(|r| r.duel) { 1.0 } else { cfg.map_or(1.0, |c| c.ai_income()) };
     // feste Reihenfolge: wer zuerst abbaut, bekommt den Rest eines fast leeren Feldes
@@ -452,11 +474,29 @@ pub fn harvest(
         let Ok((e, mut h, t, team, moving)) = harvesters.get_mut(e) else { continue };
         let me = flat(t.translation);
         // Nächste eigene Abladestelle (HQ oder Raffinerie)
-        let depot = depots
+        let depot = own_depots
             .iter()
-            .filter(|(_, dt, _)| *dt == team)
-            .map(|(dt, _, b)| (flat(dt.translation), b.radius))
+            .filter(|(dt, _, _)| dt == team)
+            .map(|(_, p, r)| (*p, *r))
             .min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me)));
+        // Flucht: beim Anfahren oder Abbauen bewaffnete Gegner in der Nähe → zur Abladestelle
+        if matches!(h.state, HarvestState::ToNode | HarvestState::Mining(_)) && danger(*team, me, HARVEST_FLEE) {
+            if let Some(n) = h.node.take()
+                && let Some(c) = crowd.get_mut(&(team.0, n))
+            {
+                *c = c.saturating_sub(1);
+            }
+            h.auto = true;
+            if h.cargo > 0 {
+                h.state = HarvestState::Returning;
+            } else {
+                h.state = HarvestState::Idle;
+                if let Some((dp, _)) = depot {
+                    commands.entity(e).insert(MoveTo(dp));
+                }
+            }
+            continue;
+        }
         match h.state {
             HarvestState::Idle => {
                 if moving {
@@ -466,30 +506,46 @@ pub fn harvest(
                     h.state = HarvestState::Returning;
                     continue;
                 }
-                // Nächstes Feld automatisch anfahren. Bevorzugt wird der knappere Rohstoff,
-                // weiter entfernte Felder bekommen einen Aufschlag.
+                // Nächstes Feld automatisch wählen. Zählt der Weg zwischen Feld und nächster
+                // Abladestelle (den fährt der Sammler immer wieder), dazu Aufschläge für den
+                // falschen Rohstoff, schon belegte und gefährliche Felder.
                 let s = stock.0[team.0 as usize];
                 let want = if s[1] * 2 < s[0] { ResKind::Plasma } else { ResKind::Ferrit };
+                let old = h.node.take();
+                if let Some(n) = old
+                    && let Some(c) = crowd.get_mut(&(team.0, n))
+                {
+                    *c = c.saturating_sub(1);
+                }
                 let mut best: Option<(Entity, f32)> = None;
                 for (ne, nt, n) in &nodes {
                     if n.amount == 0 {
                         continue;
                     }
-                    let penalty = if n.kind == want { 0.0 } else { 35.0 };
+                    let np = flat(nt.translation);
+                    let to_depot = own_depots.iter().filter(|(dt, _, _)| dt == team).map(|(_, p, _)| p.distance(np)).fold(f32::MAX, f32::min);
+                    let to_depot = if to_depot == f32::MAX { np.distance(me) } else { to_depot };
+                    let kind = if n.kind == want { 0.0 } else { WRONG_KIND_COST };
+                    let busy = crowd.get(&(team.0, ne)).copied().unwrap_or(0) as f32 * CROWD_COST;
+                    let risk = if danger(*team, np, HARVEST_DANGER) { DANGER_COST } else { 0.0 };
                     // beim bisherigen Feld bleiben, solange es nicht klar schlechter ist
-                    let stay = if h.node == Some(ne) { 10.0 } else { 0.0 };
-                    let d = flat(nt.translation).distance(me) + penalty - stay;
+                    let stay = if old == Some(ne) { 10.0 } else { 0.0 };
+                    // die einmalige Anfahrt zählt nur ein Viertel
+                    let d = to_depot + np.distance(me) * 0.25 + kind + busy + risk - stay;
                     if best.is_none_or(|(_, bd)| d < bd) {
                         best = Some((ne, d));
                     }
                 }
                 match best {
+                    // nur gefährliche Felder: an der Abladestelle warten
+                    Some((_, d)) if d >= DANGER_COST => {}
                     Some((ne, _)) => {
                         h.node = Some(ne);
                         h.auto = true;
                         h.state = HarvestState::ToNode;
+                        *crowd.entry((team.0, ne)).or_default() += 1;
                     }
-                    None => h.node = None,
+                    None => {}
                 }
             }
             HarvestState::ToNode => {
