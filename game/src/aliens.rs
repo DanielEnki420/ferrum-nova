@@ -455,11 +455,17 @@ pub fn spawn_nest_with_guards(c: &mut Commands, k: &ModelKit, pos: Vec3, level: 
     spawn_guards(c, k, nest, pos, guards_for(level), 0);
 }
 
+/// Stärke der Nester zu Beginn: 1, im Testmodus (`?welle=N`) so gewachsen, als wären die
+/// N - 1 Finsternisse davor schon vorbei
+pub fn start_level(welle: u32) -> f32 {
+    (1.0 + welle.saturating_sub(1) as f32 * NEST_GROWTH).min(NEST_MAX)
+}
+
 /// Zu Beginn der Partie gegen die Aliens: Nester mit Wächtern
-pub fn spawn_nests(c: &mut Commands, k: &ModelKit) {
+pub fn spawn_nests(c: &mut Commands, k: &ModelKit, level: f32) {
     for p in nest_sites() {
-        let nest = spawn_nest(c, k, p, 1.0, NEST_HP);
-        spawn_guards(c, k, nest, p, guards_for(1.0), 0);
+        let nest = spawn_nest(c, k, p, level, NEST_HP);
+        spawn_guards(c, k, nest, p, guards_for(level), 0);
     }
 }
 
@@ -778,6 +784,15 @@ mod tests {
         assert!((hive_factor(&vec![1.0; nest_count()]) - 1.0).abs() < 1e-5, "alle Nester in Grundstärke: volle Wellen");
         assert!((hive_factor(&[]) - 0.25).abs() < 1e-5, "ohne Nester: Reste");
         assert!(hive_factor(&vec![2.0; nest_count()]) > 1.5, "gewachsene Nester: größere Wellen");
+    }
+
+    #[test]
+    fn test_mode_nests_are_grown() {
+        assert_eq!(start_level(0), 1.0, "ohne Testmodus: Grundstärke");
+        assert_eq!(start_level(1), 1.0);
+        assert!((start_level(4) - (1.0 + 3.0 * NEST_GROWTH)).abs() < 1e-5, "drei Finsternisse gewachsen");
+        assert_eq!(start_level(10), (1.0 + 9.0 * NEST_GROWTH).min(NEST_MAX));
+        assert!(guards_for(start_level(10)) > guards_for(start_level(1)), "mehr Wächter");
     }
 
     #[test]

@@ -516,7 +516,7 @@ pub fn apply_load(
                     crate::aliens::spawn_nest_with_guards(&mut commands, &kit, *p, *level, *hp);
                 }
             }
-            None => crate::aliens::spawn_nests(&mut commands, &kit),
+            None => crate::aliens::spawn_nests(&mut commands, &kit, 1.0),
         }
     }
     for s in &d.structures {

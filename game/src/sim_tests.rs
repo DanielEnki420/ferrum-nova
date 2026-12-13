@@ -1132,7 +1132,7 @@ fn nests_send_waves_grow_and_shrink_them() {
     app.insert_resource(Eclipse { clock: 5.0, shade: 0.0 });
     app.add_systems(Update, (snapshot, alien_waves).chain());
     spawn_hq(&mut app, PLAYER, player_hq());
-    app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| spawn_nests(&mut world.commands(), &kit));
+    app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| spawn_nests(&mut world.commands(), &kit, 1.0));
     app.world_mut().flush();
     let nests: Vec<(Entity, Vec3)> = app.world_mut().query::<(Entity, &Transform, &Nest)>().iter(app.world()).map(|(e, t, _)| (e, t.translation)).collect();
     assert_eq!(nests.len(), nest_count());
@@ -1283,7 +1283,7 @@ fn colony_balance() {
             };
             reinforce(&mut app, 0..4, 0..3);
             if aliens {
-                app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| crate::aliens::spawn_nests(&mut world.commands(), &kit));
+                app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| crate::aliens::spawn_nests(&mut world.commands(), &kit, 1.0));
             } else {
                 spawn_hq(&mut app, ENEMY, enemy_hq());
                 app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
