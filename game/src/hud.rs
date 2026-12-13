@@ -415,7 +415,9 @@ pub fn scale_ui(
     // zwei Reihen: die Leiste ist so breit wie die halbe Knopfzahl (aufgerundet)
     let shown = buttons.iter().filter(|n| n.display != Display::None).count();
     let per_row = shown.div_ceil(2).max(1) as f32;
-    let width = per_row * (BTN_W + BTN_GAP) - BTN_GAP;
+    // etwas Luft (weniger als ein Knopf): beim Verkleinern runden die Knöpfe auf ganze Pixel,
+    // sonst bricht die letzte Reihe um
+    let width = per_row * (BTN_W + BTN_GAP) - BTN_GAP + 24.0;
     if let Ok(mut n) = bar.single_mut()
         && n.width != px(width)
     {

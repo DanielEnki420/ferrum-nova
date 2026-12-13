@@ -256,7 +256,8 @@ pub fn build_nest(meshes: &mut Assets<Mesh>) -> (Handle<Mesh>, Handle<Mesh>) {
 
 /// Graber: flacher, gepanzerter Wühler mit Schaufelkopf, zwei Grabklauen und vier Stummelbeinen
 fn build_graber(meshes: &mut Assets<Mesh>) -> AlienMeshes {
-    let s = skin(Color::srgb(0.42, 0.33, 0.24));
+    // heller, sandfarbener Leib: in der Finsternis sonst kaum zu sehen
+    let s = Skin { shell: lin(Color::srgb(0.38, 0.28, 0.2)), ..skin(Color::srgb(0.7, 0.56, 0.38)) };
     let mut g = Geo::default();
     // Leib aus vier Segmenten, nach hinten kleiner
     for (i, z) in [-0.35f32, 0.25, 0.8, 1.25].into_iter().enumerate() {
@@ -278,12 +279,16 @@ fn build_graber(meshes: &mut Assets<Mesh>) -> AlienMeshes {
     spike(&mut g, Vec3::new(0.0, 0.45, 1.55), Vec3::new(0.0, 0.35, 2.0), 0.14, s.shell);
     mottle(&mut g, &s, 517);
     let mut glow = Geo::default();
-    // kleine, tief liegende Augen und glimmende Atemporen an den Flanken
+    // große Augen, leuchtende Atemporen an den Flanken und Leuchtstreifen auf den Panzerbändern
     for side in [-1.0f32, 1.0] {
-        blob(&mut glow, Vec3::new(side * 0.3, 0.6, -1.12), Vec3::splat(0.05), Vec3::ONE);
-        for z in [0.25f32, 0.8] {
-            blob(&mut glow, Vec3::new(side * 0.55, 0.55, z), Vec3::new(0.03, 0.05, 0.08), Vec3::ONE);
+        blob(&mut glow, Vec3::new(side * 0.3, 0.62, -1.12), Vec3::splat(0.09), Vec3::ONE);
+        for z in [-0.35f32, 0.25, 0.8] {
+            blob(&mut glow, Vec3::new(side * 0.56, 0.58, z), Vec3::new(0.05, 0.08, 0.12), Vec3::ONE);
         }
+    }
+    for (i, z) in [-0.35f32, 0.25, 0.8].into_iter().enumerate() {
+        let k = 1.0 - i as f32 * 0.18;
+        blob(&mut glow, Vec3::new(0.0, 0.88 * k + 0.27, z + 0.05), Vec3::new(0.32 * k, 0.03, 0.06), Vec3::ONE);
     }
     let mut legs = Vec::new();
     for side in [-1.0f32, 1.0] {
@@ -735,7 +740,7 @@ fn surface(c: &mut Commands, e: Entity, at: Vec3, target: Option<Entity>, fx: &m
     if let Some(t) = target {
         c.entity(e).insert(AttackTarget(t));
     }
-    fx.write(crate::fx::FxEvent::BuildDust { pos: at, radius: 1.8 });
+    fx.write(crate::fx::FxEvent::Emerge(at));
 }
 
 /// Aliens haben keinen Turm: im Kampf dreht sich der ganze Körper zur Beute

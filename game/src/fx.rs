@@ -44,6 +44,8 @@ pub enum FxEvent {
     Puff { pos: Vec3, dark: bool },
     /// Staubwolke beim Baubeginn und bei Fertigstellung eines Gebäudes
     BuildDust { pos: Vec3, radius: f32 },
+    /// Graber bricht aus dem Boden: Erdfontäne, Staubring und ein dunkles Loch
+    Emerge(Vec3),
     /// Staubfahne hinter fahrenden Fahrzeugen
     Dust { pos: Vec3, size: f32 },
     /// Fahrspur im Boden (beide Ketten bzw. Radspuren in einem Abdruck)
@@ -932,6 +934,16 @@ pub fn spawn_effects(
             }
             FxEvent::BuildDust { pos, radius } => {
                 s.dust_ring(pos, 14, radius * 1.1, radius * 0.9);
+            }
+            FxEvent::Emerge(pos) => {
+                s.dust_ring(pos, 18, 2.2, 2.4);
+                // Erdbrocken fliegen hoch und fallen zurück
+                for _ in 0..16 {
+                    let v = s.rand_dir(0.75) * s.rng.range(3.0, 7.0);
+                    let life = s.rng.range(0.6, 1.1);
+                    s.particle(Look::Dust, pos + Vec3::Y * 0.3, v, life, 0.35, 0.9, 0.6).insert(Heavy);
+                }
+                s.scorch(pos, 2.6, 40.0);
             }
             FxEvent::Dust { pos, size } => {
                 let v = Vec3::new(s.rng.range(-0.3, 0.3), s.rng.range(0.2, 0.5), s.rng.range(-0.3, 0.3));
