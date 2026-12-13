@@ -479,6 +479,14 @@ pub fn placement_input(
     let rot = rot.or(moving.map(|(_, _, r)| r));
 
     let valid = point.is_some_and(|p| can_place(kind, p, me, &site_list, &node_list) && (moving.is_some() || stock.can_afford(me, kind.cost())));
+    // Radar: späterer Sichtkreis, damit man den Platz danach wählen kann
+    if kind == BuildingKind::Radar
+        && let Some(p) = point
+    {
+        let c = terrain::on_ground(p) + Vec3::Y * 0.4;
+        let col = if valid { Color::srgba(1.0, 0.75, 0.3, 0.55) } else { Color::srgba(1.0, 0.35, 0.3, 0.35) };
+        gizmos.circle(Isometry3d::new(c, Quat::from_rotation_x(PI / 2.0)), crate::fog::RADAR_SIGHT, col).resolution(96);
+    }
 
     // Vorschau neu aufbauen, wenn sich Typ oder Gültigkeit ändert
     let default_rot = Transform::default().looking_to(-facing(me), Vec3::Y).rotation;

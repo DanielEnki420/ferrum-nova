@@ -665,6 +665,32 @@ pub fn mouse_commands(
         return;
     }
 
+    // Pioniere auf ein eigenes Gebäude oder eine Baustelle: an den Rand fahren (dort reparieren
+    // sie bzw. bauen schneller); die übrigen fahren zum Klickpunkt
+    let is_pioneer = |m: &Member| units.get(m.e).is_ok_and(|u| u.3.kind == UnitKind::Pionier);
+    if members.iter().any(is_pioneer)
+        && let Some(b) = pick(
+            camera,
+            cam_t,
+            c,
+            targets.iter().filter(|t| *t.2 == me && t.4.is_some()).map(|(e, gt, _, _, b)| (e, gt.translation(), b.map_or(1.0, |b| b.radius))),
+        )
+        && let Ok((_, bt, _, _, Some(building))) = targets.get(b)
+    {
+        let center = bt.translation();
+        let crew: Vec<&Member> = members.iter().filter(|m| is_pioneer(m)).collect();
+        let from = crew.iter().map(|m| m.pos).sum::<Vec3>() / crew.len() as f32;
+        let dir = flat(from - center).normalize_or(Vec3::X);
+        let spot = center + dir * (building.radius + 2.5);
+        outbox.push(Cmd::Move { units: id_list(&mut crew.into_iter()), target: spot, line: None, kind: MoveKind::Move, queue: shift });
+        let rest = id_list(&mut members.iter().filter(|m| !is_pioneer(m)));
+        if !rest.is_empty() {
+            outbox.push(Cmd::Move { units: rest, target: gp, line: None, kind, queue: shift });
+        }
+        spawn_marker(&mut commands, MarkerKind::Move, spot, Some(b));
+        return;
+    }
+
     // Sammler auf ein Feld: abbauen; die übrigen fahren hin
     if let Some(node_e) = node
         && members.iter().any(|m| m.harvester)
