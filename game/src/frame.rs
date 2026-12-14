@@ -330,6 +330,13 @@ pub fn playing(phase: Option<Res<Phase>>, outcome: Res<Outcome>, net: Option<Res
     }
 }
 
+/// Bedienelemente im Spiel (Bauknöpfe, Auswahlkarten): nicht unter dem Pausenmenü und nicht nach
+/// dem Ende. Im Duell läuft das Spiel bei Pause weiter, die Knöpfe ruhen trotzdem.
+pub fn hud_input(phase: Option<Res<Phase>>, outcome: Res<Outcome>, net: Option<Res<crate::net::Net>>) -> bool {
+    let shown = phase.as_deref().is_none_or(|p| *p == Phase::Playing);
+    shown && playing(phase, outcome, net)
+}
+
 
 /// Zahlen für den Endbildschirm, je Team
 #[derive(Resource, Default, Debug)]

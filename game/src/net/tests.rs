@@ -443,6 +443,74 @@ fn demolish_refunds_half_once() {
     assert!(q.iter(app.world()).any(|t| *t == PLAYER));
 }
 
+/// Die Prüfsumme erkennt auch abweichende Rohstoffmengen und eine anders gefüllte Bauschleife
+/// gleicher Länge (Gegenprüfung F06)
+#[test]
+fn checksum_covers_node_amounts_and_queue_contents() {
+    let mut app = duel_app();
+    run(&mut app, vec![]);
+    let before = sim::state_hash(app.world_mut());
+    {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&mut ResourceNode, With<NetId>>();
+        let mut node = q.iter_mut(world).find(|n| n.amount > 0).expect("Rohstofffeld mit NetId");
+        node.amount -= 1;
+    }
+    assert_ne!(sim::state_hash(app.world_mut()), before, "Rohstoffmenge fehlt in der Prüfsumme");
+
+    let mut app = duel_app();
+    run(&mut app, vec![]);
+    let set_queue = |app: &mut App, kind: UnitKind| {
+        let world = app.world_mut();
+        let mut q = world.query::<(&mut Hq, &Team)>();
+        let (mut hq, _) = q.iter_mut(world).find(|r| *r.1 == PLAYER).expect("HQ");
+        hq.queue = vec![kind];
+        sim::state_hash(world)
+    };
+    let a = set_queue(&mut app, UnitKind::Sammler);
+    let b = set_queue(&mut app, UnitKind::Panzer);
+    assert_ne!(a, b, "Inhalt der Bauschleife fehlt in der Prüfsumme");
+}
+
+/// Mauer und Tor im selben Tick an dieselbe Stelle: das Tor ersetzt auch die eben erst gesetzte
+/// Mauer (sonst stehen beide übereinander und das Tor ist versperrt)
+#[test]
+fn gate_replaces_wall_placed_in_the_same_tick() {
+    let mut app = duel_app();
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    run(
+        &mut app,
+        vec![
+            (PLAYER, Cmd::Place { kind: BuildingKind::Mauer, pos, rot: None }),
+            (PLAYER, Cmd::Place { kind: BuildingKind::Tor, pos, rot: None }),
+        ],
+    );
+    assert_eq!(structures_of(&mut app, BuildingKind::Tor).len(), 1, "Tor wurde nicht gebaut");
+    assert!(structures_of(&mut app, BuildingKind::Mauer).is_empty(), "Mauer unter dem Tor: {:?}", structures_of(&mut app, BuildingKind::Mauer));
+}
+
+/// Dasselbe beim Versetzen: Mauer und Tor im selben Tick an dieselbe neue Stelle
+#[test]
+fn gate_relocated_onto_a_wall_moved_in_the_same_tick_replaces_it() {
+    let mut app = duel_app();
+    let wall_at = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let gate_at = player_hq() + Vec3::new(-12.0, 0.0, -2.0);
+    let to = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    let (_, wall) = build_here(&mut app, PLAYER, BuildingKind::Mauer, wall_at);
+    let (_, gate) = build_here(&mut app, PLAYER, BuildingKind::Tor, gate_at);
+    run(
+        &mut app,
+        vec![
+            (PLAYER, Cmd::Relocate { building: wall, pos: to, rot: None }),
+            (PLAYER, Cmd::Relocate { building: gate, pos: to, rot: None }),
+        ],
+    );
+    let gates = structures_of(&mut app, BuildingKind::Tor);
+    assert!(gates.iter().any(|g| flat(g.0).distance(flat(to)) < 0.01), "Tor nicht versetzt: {gates:?}");
+    let walls = structures_of(&mut app, BuildingKind::Mauer);
+    assert!(!walls.iter().any(|w| flat(w.0).distance(flat(to)) < 3.6), "Mauer unter dem Tor: {walls:?}");
+}
+
 /// Abgebrochene Baustelle: alles zurück. Ein versetztes Gebäude war schon fertig und
 /// gibt beim Abbruch des Wiederaufbaus nur die Hälfte (sonst wäre Versetzen + Abbrechen ein
 /// voller Rückkauf).

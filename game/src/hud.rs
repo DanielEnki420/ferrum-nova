@@ -630,6 +630,32 @@ mod tests {
         (research_bottom, minimap_top)
     }
 
+    /// Unter dem Pausenmenü ändert ein Klick auf eine Auswahlkarte die Auswahl nicht (Gegenprüfung F04)
+    #[test]
+    fn selection_cards_rest_under_the_pause_menu() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<MouseButtonInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(crate::frame::Phase::Paused)
+            .insert_resource(Outcome::Running)
+            .add_systems(Update, selection_cards.run_if(crate::frame::hud_input));
+        let a = app.world_mut().spawn(Selected).id();
+        let b = app.world_mut().spawn(Selected).id();
+        app.world_mut().spawn((SelCard(a), RelativeCursorPosition { cursor_over: true, ..default() }, BackgroundColor(BTN)));
+        let click = |app: &mut App| {
+            let window = app.world_mut().spawn_empty().id();
+            app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window });
+            app.update();
+        };
+        click(&mut app);
+        assert!(app.world().get::<Selected>(b).is_some(), "Klick unter dem Pausenmenü hat die Auswahl geändert");
+        *app.world_mut().resource_mut::<crate::frame::Phase>() = crate::frame::Phase::Playing;
+        click(&mut app);
+        assert!(app.world().get::<Selected>(b).is_none(), "im Spiel wählt die Karte nur ihre Einheit");
+        assert!(app.world().get::<Selected>(a).is_some());
+    }
+
     #[test]
     fn research_panel_stays_above_the_minimap() {
         let bar = 10.0 * (BTN_W + BTN_GAP) - BTN_GAP + 24.0;

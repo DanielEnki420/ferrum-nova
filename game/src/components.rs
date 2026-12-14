@@ -636,7 +636,9 @@ impl Outcome {
     }
 }
 
-/// Kleiner deterministischer Zufallsgenerator (kein externes Crate nötig, auch im Browser)
+/// Kleiner deterministischer Zufallsgenerator (kein externes Crate nötig, auch im Browser).
+/// Nur für Optik und Ton: Ihn nutzen auch Systeme, die pro Bild laufen, sein Stand ist also auf
+/// beiden Rechnern eines Duells verschieden. Spielentscheidendes darf ihn nie benutzen.
 #[derive(Resource)]
 pub struct Rng(pub u64);
 

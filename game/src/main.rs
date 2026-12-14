@@ -158,7 +158,7 @@ fn main() {
                 input::draw_orders,
                 orders::draw_markers,
                 // wie die übrige Eingabe nicht unter dem Pausenmenü (im Duell läuft das Spiel dabei weiter)
-                hud::build_buttons.run_if(frame::playing).run_if(|p: Res<frame::Phase>| *p == frame::Phase::Playing),
+                hud::build_buttons.run_if(frame::hud_input),
                 frame::pause_keys.before(construction::placement_input),
                 (frame::frame_buttons, frame::update_frame, frame::duel_flow),
                 (save::save_game.after(frame::frame_buttons), research::research_panel.before(input::camera_control)),
@@ -169,7 +169,7 @@ fn main() {
                 (audio::load_era_audio, audio::retry_audio, audio::fx_sounds, audio::game_sounds, audio::play_sounds, audio::apply_prefs).chain(),
                 hud::update_hud,
                 hud::update_selection_panel,
-                hud::selection_cards,
+                hud::selection_cards.run_if(frame::hud_input),
                 hud::scale_ui,
                 hud::update_perf,
                 minimap::update_minimap,

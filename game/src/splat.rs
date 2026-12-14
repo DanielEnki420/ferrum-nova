@@ -6,6 +6,7 @@
 
 use crate::terrain;
 use bevy::asset::{AssetLoadFailedEvent, AssetPath, RenderAssetUsages};
+use bevy::platform::collections::HashMap;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -50,12 +51,11 @@ pub struct PendingTerrain {
     normal: Vec<Handle<Image>>,
     rough: Vec<Handle<Image>>,
     ao: Vec<Handle<Image>>,
-    /// Schon wiederholte Ladeversuche und wann der nächste fällig ist (Sekunden Echtzeit)
-    retries: u32,
-    next_try: f32,
-    /// Neu angeforderte Bilder, deren Ergebnis noch aussteht: Bevy meldet sie bis dahin weiter als
-    /// fehlgeschlagen, sie dürfen also nicht gleich noch einmal zählen
-    waiting: Vec<AssetPath<'static>>,
+    retries: Retries,
+    /// Wie viele Bilder schon da sind und seit wann (Sekunden Echtzeit): Kommt lange nichts mehr
+    /// an, kommt das Ersatzgelände (eine hängende Anfrage meldet sich nie als fehlgeschlagen)
+    loaded: usize,
+    progress_at: Option<f32>,
 }
 
 /// So oft wird ein fehlgeschlagenes Bild neu angefordert, bevor das Ersatzgelände kommt:
@@ -64,28 +64,62 @@ pub const MAX_RETRIES: u32 = 3;
 /// Wartezeit vor dem n-ten neuen Versuch: n mal so lang (in Tests kurz)
 pub const RETRY_GAP: f32 = if cfg!(test) { 0.05 } else { 1.5 };
 
-#[derive(Debug, PartialEq)]
-pub enum Retry {
-    /// Kurz warten, damit der Server nicht im Takt der Bilder bestürmt wird
-    Wait,
-    /// Fehlgeschlagene Bilder jetzt neu anfordern
-    Now,
-    /// Aufgeben: Ersatzgelände
-    GiveUp,
-}
+/// So lange darf das Laden der Geländebilder ohne jeden Fortschritt stehen
+pub const STALL_LIMIT: f32 = if cfg!(test) { 0.5 } else { 60.0 };
 
 /// Pfade der fehlgeschlagenen Dateien, ohne die gerade neu angeforderten
-pub fn still_failed<'a, A: Asset>(server: &AssetServer, handles: impl Iterator<Item = &'a Handle<A>>, waiting: &[AssetPath<'static>]) -> Vec<AssetPath<'static>> {
+fn still_failed<'a, A: Asset>(server: &AssetServer, handles: impl Iterator<Item = &'a Handle<A>>, waiting: &[AssetPath<'static>]) -> Vec<AssetPath<'static>> {
     handles.filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).filter(|p| !waiting.contains(p)).collect()
 }
 
-pub fn retry_step(retries: u32, next_try: f32, now: f32) -> Retry {
-    if now < next_try {
-        Retry::Wait
-    } else if retries < MAX_RETRIES {
-        Retry::Now
-    } else {
-        Retry::GiveUp
+/// Neu anfordern fehlgeschlagener Dateien. Jede Datei hat ihr eigenes Budget von `MAX_RETRIES`
+/// Versuchen: Eine später ausfallende Datei bekommt ihre Versuche auch dann, wenn eine andere
+/// schon aufgegeben ist.
+#[derive(Default)]
+pub struct Retries {
+    attempts: HashMap<AssetPath<'static>, u32>,
+    /// Wann der nächste Versuch fällig ist (Sekunden Echtzeit)
+    next_try: f32,
+    /// Neu angeforderte Dateien, deren Ergebnis noch aussteht: Bevy meldet sie bis dahin weiter
+    /// als fehlgeschlagen, sie dürfen also nicht gleich noch einmal zählen
+    waiting: Vec<AssetPath<'static>>,
+    /// Endgültig aufgegeben
+    given_up: Vec<AssetPath<'static>>,
+}
+
+impl Retries {
+    /// Bevy meldet einen Fehlschlag: die Datei ist nicht mehr unterwegs
+    pub fn settled(&mut self, path: &AssetPath) {
+        self.waiting.retain(|w| w != path);
+    }
+
+    /// Fehlgeschlagene Dateien neu anfordern, sobald es Zeit ist. Gibt zurück, wie viele neu
+    /// angefordert und welche eben endgültig aufgegeben wurden.
+    pub fn step<'a, A: Asset>(&mut self, server: &AssetServer, handles: impl Iterator<Item = &'a Handle<A>>, now: f32) -> (usize, Vec<AssetPath<'static>>) {
+        let failed = still_failed(server, handles, &self.waiting);
+        let tries = |p: &AssetPath<'static>| self.attempts.get(p).copied().unwrap_or(0);
+        let (spent, open): (Vec<_>, Vec<_>) = failed.into_iter().partition(|p| tries(p) >= MAX_RETRIES);
+        let gone: Vec<_> = spent.into_iter().filter(|p| !self.given_up.contains(p)).collect();
+        self.given_up.extend(gone.iter().cloned());
+        if open.is_empty() || now < self.next_try {
+            return (0, gone);
+        }
+        let mut worst = 0;
+        for path in &open {
+            let n = self.attempts.entry(path.clone()).or_default();
+            *n += 1;
+            worst = worst.max(*n);
+            // Bevy behält beim Neuladen die Einstellungen der Datei (bei Bildern linear statt sRGB)
+            server.reload(path.clone());
+            self.waiting.push(path.clone());
+        }
+        // Pause vor dem nächsten Versuch: n mal so lang, damit der Server nicht bestürmt wird
+        self.next_try = now + RETRY_GAP * worst as f32;
+        (open.len(), gone)
+    }
+
+    pub fn gave_up(&self) -> bool {
+        !self.given_up.is_empty()
     }
 }
 
@@ -101,9 +135,9 @@ pub fn load_terrain_textures(mut commands: Commands, server: Res<AssetServer>) {
         normal: LAYERS.iter().map(|l| linear(&format!("{l}_normal"))).collect(),
         rough: LAYERS.iter().map(|l| linear(&format!("{l}_rough"))).collect(),
         ao: LAYERS.iter().map(|l| linear(&format!("{l}_ao"))).collect(),
-        retries: 0,
-        next_try: 0.0,
-        waiting: Vec::new(),
+        retries: Retries::default(),
+        loaded: 0,
+        progress_at: None,
     });
 }
 
@@ -125,31 +159,25 @@ pub fn finish_terrain(
         return;
     };
     for f in failures.read() {
-        p.waiting.retain(|w| *w != f.path);
+        p.retries.settled(&f.path);
     }
-    let failed = still_failed(&server, p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao), &p.waiting);
-    if !failed.is_empty() {
-        let now = time.elapsed_secs();
-        match retry_step(p.retries, p.next_try, now) {
-            Retry::Wait => return,
-            Retry::Now => {
-                p.retries += 1;
-                p.next_try = now + RETRY_GAP * p.retries as f32;
-                warn!("Geländetexturen: {} Bild(er) nicht geladen, Versuch {} von {MAX_RETRIES}", failed.len(), p.retries);
-                // Bevy behält beim Neuladen die Einstellungen des Bildes (linear statt sRGB)
-                for path in failed {
-                    server.reload(path.clone());
-                    p.waiting.push(path);
-                }
-                return;
-            }
-            Retry::GiveUp => {
-                warn!("Geländetexturen fehlen, nutze prozedurales Gelände");
-                commands.remove_resource::<PendingTerrain>();
-                spawn_fallback(&mut commands, &mut meshes, &mut images, &mut std_mats);
-                return;
-            }
-        }
+    let now = time.elapsed_secs();
+    let PendingTerrain { color, normal, rough, ao, retries, .. } = &mut *p;
+    let (again, _) = retries.step(&server, color.iter().chain(&*normal).chain(&*rough).chain(&*ao), now);
+    if again > 0 {
+        warn!("Geländetexturen: {again} Bild(er) nicht geladen, neuer Versuch");
+    }
+    let loaded = p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao).filter(|h| images.contains(*h)).count();
+    if loaded != p.loaded || p.progress_at.is_none() {
+        p.loaded = loaded;
+        p.progress_at = Some(now);
+    }
+    let stalled = p.progress_at.is_some_and(|t| now - t > STALL_LIMIT);
+    if p.retries.gave_up() || stalled {
+        warn!("Geländetexturen fehlen{}, nutze prozedurales Gelände", if stalled { " (keine Antwort)" } else { "" });
+        commands.remove_resource::<PendingTerrain>();
+        spawn_fallback(&mut commands, &mut meshes, &mut images, &mut std_mats);
+        return;
     }
     let all = || p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao);
     if !all().all(|h| images.contains(h)) {
@@ -302,14 +330,55 @@ fn downsample(px: &[u8], size: u32) -> Vec<u8> {
 mod retry_tests {
     use super::*;
 
+    #[derive(Resource, Default)]
+    struct Probe(Retries, Vec<Handle<Image>>);
+
+    fn probe(mut p: ResMut<Probe>, server: Res<AssetServer>, time: Res<Time<Real>>, mut failures: MessageReader<AssetLoadFailedEvent<Image>>) {
+        for f in failures.read() {
+            p.0.settled(&f.path);
+        }
+        let Probe(retries, handles) = &mut *p;
+        retries.step(&server, handles.iter(), time.elapsed_secs());
+    }
+
+    /// Jede fehlende Datei wird genau `MAX_RETRIES`-mal neu angefordert, auch eine, die erst
+    /// ausfällt, nachdem eine andere schon aufgegeben ist (Gegenprüfung F02)
     #[test]
-    fn failed_textures_are_retried_before_giving_up() {
-        assert_eq!(retry_step(0, 0.0, 0.0), Retry::Now, "erster Fehler: sofort neu anfordern");
-        assert_eq!(retry_step(1, 1.5, 1.0), Retry::Wait, "danach erst nach einer Pause");
-        assert_eq!(retry_step(1, 1.5, 1.6), Retry::Now);
-        assert_eq!(retry_step(MAX_RETRIES - 1, 0.0, 9.0), Retry::Now);
-        assert_eq!(retry_step(MAX_RETRIES, 0.0, 9.0), Retry::GiveUp, "nach allen Versuchen: Ersatzgelände");
-        assert_eq!(retry_step(MAX_RETRIES, 20.0, 9.0), Retry::Wait, "auch der letzte Versuch bekommt seine Zeit");
+    fn every_file_gets_its_own_retries() {
+        let dir = std::env::temp_dir().join(format!("ferrum-retries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() },
+            bevy::image::ImagePlugin::default(),
+        ))
+        .register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::empty()))
+        .init_resource::<Probe>()
+        .add_systems(Update, probe);
+        let server = app.world().resource::<AssetServer>().clone();
+        let run_until = |app: &mut App, path: &str| {
+            for _ in 0..1500 {
+                app.update();
+                if app.world().resource::<Probe>().0.given_up.iter().any(|p| p.path().to_str() == Some(path)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("{path} nicht aufgegeben");
+        };
+        let a: Handle<Image> = server.load("a.png");
+        app.world_mut().resource_mut::<Probe>().1.push(a);
+        run_until(&mut app, "a.png");
+        let b: Handle<Image> = server.load("b.png");
+        app.world_mut().resource_mut::<Probe>().1.push(b);
+        run_until(&mut app, "b.png");
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = &app.world().resource::<Probe>().0;
+        let mut tries: Vec<(String, u32)> = r.attempts.iter().map(|(p, n)| (p.to_string(), *n)).collect();
+        tries.sort();
+        assert_eq!(tries, [("a.png".to_string(), MAX_RETRIES), ("b.png".to_string(), MAX_RETRIES)]);
     }
 }
 

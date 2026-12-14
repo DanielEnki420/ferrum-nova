@@ -208,8 +208,11 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
     encode_as(d, VERSION)
 }
 
-/// Im Format einer bestimmten Version schreiben (ältere nur für Tests der Abwärtskompatibilität)
+/// Im Format von Version 5 oder 6 schreiben (5 nur für Tests der Abwärtskompatibilität). Die
+/// Felder älterer Versionen (Forschung, Zufriedenheit, Gegnerwahl, Nester) schreibt es immer;
+/// Tests für Version 1 bis 4 schneiden sie selbst ab.
 fn encode_as(d: &SaveData, version: u8) -> Vec<u8> {
+    debug_assert!(version >= 5, "encode_as schreibt nur Version 5 und 6");
     let mut w = W::default();
     w.0.extend_from_slice(MAGIC);
     w.u8(version);
@@ -342,6 +345,11 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
         let rot = Quat::from_array([r.f32()?, r.f32()?, r.f32()?, r.f32()?]).normalize();
         let hp = r.f32()?;
         let p = r.f32()?;
+        // Vor Version 6 lässt sich ein versetztes Gebäude im Wiederaufbau nicht von einer normalen
+        // Baustelle unterscheiden. Entscheidung: als normale Baustelle laden. Es heilt dann beim
+        // Aufbau und gibt beim Abbrechen die vollen Kosten zurück. Das betrifft nur Stände, die
+        // mitten im Versetzen gespeichert wurden, und höchstens einmal je Gebäude; die Hälfte für
+        // alle alten Baustellen träfe dagegen jede gewöhnliche Baustelle.
         let keeps_hp = version >= 6 && r.u8()? == 1;
         d.structures.push(SavedStructure { team, kind, pos, rot, hp, progress: (p >= 0.0).then_some(p), keeps_hp });
     }

@@ -568,6 +568,8 @@ pub fn place_buildings(
     let mut site_list = collect_sites(&sites, &pioneers);
     let node_list: Vec<Vec3> = nodes.iter().map(|t| t.translation).collect();
     let mut masts: Vec<Team> = walls.iter().filter(|w| w.3.0 == BuildingKind::Funkmast).map(|w| *w.2).collect();
+    // in diesem Tick gesetzte Mauerstücke (für ein Tor im selben Tick)
+    let mut fresh_walls: Vec<(Entity, Vec3, Team)> = Vec::new();
     for r in reqs.read() {
         if unlocks.as_ref().is_some_and(|u| !u.building(r.team, r.kind)) {
             continue;
@@ -580,16 +582,21 @@ pub fn place_buildings(
             continue;
         }
         stock.pay(r.team, r.kind.cost());
-        // Ein Tor ersetzt die eigenen Mauerstücke an seiner Stelle
+        // Ein Tor ersetzt die eigenen Mauerstücke an seiner Stelle, auch die eben in diesem
+        // Tick gesetzten (die Abfrage kennt sie noch nicht)
         if r.kind == BuildingKind::Tor {
-            for (e, t, team, s) in &walls {
-                if *team == r.team && s.0 == BuildingKind::Mauer && flat(t.translation).distance(flat(r.pos)) < 3.6 {
+            let old = walls.iter().filter(|w| w.3.0 == BuildingKind::Mauer).map(|(e, t, team, _)| (e, t.translation, *team));
+            for (e, p, team) in old.chain(fresh_walls.iter().copied()).collect::<Vec<_>>() {
+                if team == r.team && flat(p).distance(flat(r.pos)) < 3.6 {
                     commands.entity(e).try_despawn();
-                    site_list.retain(|site| flat(site.pos).distance(flat(t.translation)) > 0.01);
+                    site_list.retain(|site| flat(site.pos).distance(flat(p)) > 0.01);
                 }
             }
         }
-        spawn_structure(&mut commands, &kit, r.team, r.kind, r.pos, r.rot);
+        let e = spawn_structure(&mut commands, &kit, r.team, r.kind, r.pos, r.rot);
+        if r.kind == BuildingKind::Mauer {
+            fresh_walls.push((e, r.pos, r.team));
+        }
         if r.kind == BuildingKind::Funkmast {
             masts.push(r.team);
         }
@@ -616,6 +623,7 @@ pub fn rebuild(
     let node_list: Vec<Vec3> = nodes.iter().map(|t| t.translation).collect();
     // jedes Gebäude höchstens einmal je Tick (doppelte Befehle dürfen nicht doppelt erstatten)
     let mut done: Vec<Entity> = Vec::new();
+    let mut fresh_walls: Vec<(Entity, Vec3, Team)> = Vec::new();
     for r in reqs.read() {
         if done.contains(&r.building) {
             continue;
@@ -642,17 +650,22 @@ pub fn rebuild(
                     continue;
                 }
                 *list = without;
-                // Ein Tor ersetzt die eigenen Mauerstücke an seiner neuen Stelle
+                // Ein Tor ersetzt die eigenen Mauerstücke an seiner neuen Stelle, auch die eben in
+                // diesem Tick dorthin versetzten (die Abfrage kennt sie noch nicht)
                 if kind == BuildingKind::Tor {
-                    for (e, wt, wteam, ws) in &walls {
-                        if *wteam == r.team && ws.0 == BuildingKind::Mauer && flat(wt.translation).distance(flat(to)) < 3.6 {
+                    let old = walls.iter().filter(|w| w.3.0 == BuildingKind::Mauer).map(|(e, wt, wteam, _)| (e, wt.translation, *wteam));
+                    for (e, p, wteam) in old.chain(fresh_walls.iter().copied()).collect::<Vec<_>>() {
+                        if wteam == r.team && !done.contains(&e) && flat(p).distance(flat(to)) < 3.6 {
                             commands.entity(e).try_despawn();
                             done.push(e);
-                            list.retain(|site| flat(site.pos).distance(flat(wt.translation)) > 0.01);
+                            list.retain(|site| flat(site.pos).distance(flat(p)) > 0.01);
                         }
                     }
                 }
                 let e = spawn_structure(&mut commands, &kit, r.team, kind, to, Some(rot.unwrap_or(t.rotation)));
+                if kind == BuildingKind::Mauer {
+                    fresh_walls.push((e, to, r.team));
+                }
                 // neu ab halber Bauzeit, ein weniger weit gebautes ab seinem Stand (Versetzen spart keine Bauzeit)
                 let progress = building.map_or(RELOCATE_PROGRESS, |c| c.progress.min(RELOCATE_PROGRESS));
                 commands.entity(e).insert((Construction { progress, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));

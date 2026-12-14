@@ -343,11 +343,22 @@ impl Default for Fnv {
 
 /// Prüfsumme über alles, was das Spiel entscheidet: Positionen, Lebenspunkte, Vorräte, Bauschlangen
 pub fn state_hash(world: &mut World) -> u64 {
-    let mut q = world.query::<(&NetId, &Transform, Option<&Health>, Option<&Team>, Option<&Hq>, Option<&Construction>, Option<&Harvester>)>();
+    #[allow(clippy::type_complexity)]
+    let mut q = world.query::<(
+        &NetId,
+        &Transform,
+        Option<&Health>,
+        Option<&Team>,
+        Option<&Hq>,
+        Option<&Construction>,
+        Option<&Harvester>,
+        Option<&ResourceNode>,
+        Has<crate::construction::KeepsHp>,
+    )>();
     let mut rows: Vec<_> = q.iter(world).collect();
     rows.sort_by_key(|r| r.0);
     let mut h = Fnv::new();
-    for (id, t, hp, team, hq, site, harvester) in rows {
+    for (id, t, hp, team, hq, site, harvester, node, keeps_hp) in rows {
         h.u32(id.0);
         h.vec3(t.translation);
         if let Some(hp) = hp {
@@ -355,14 +366,22 @@ pub fn state_hash(world: &mut World) -> u64 {
         }
         h.u32(team.map_or(9, |t| t.0 as u32));
         if let Some(hq) = hq {
+            // die ganze Bauschleife, nicht nur ihre Länge
             h.u32(hq.queue.len() as u32);
+            for k in &hq.queue {
+                h.u32(k.idx() as u32);
+            }
             h.f32(hq.progress);
         }
         if let Some(c) = site {
             h.f32(c.progress);
+            h.u32(keeps_hp as u32);
         }
         if let Some(hv) = harvester {
             h.u32(hv.cargo);
+        }
+        if let Some(n) = node {
+            h.u32(n.amount);
         }
     }
     if let Some(stock) = world.get_resource::<Stock>() {

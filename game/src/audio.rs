@@ -197,11 +197,8 @@ pub(crate) fn storage_set(_key: &str, _value: &str) {
 pub struct Sounds {
     banks: [Vec<Handle<AudioSource>>; 3],
     music: [Option<Handle<AudioSource>>; 3],
-    /// Schon wiederholte Ladeversuche je Zeitalter und wann der nächste fällig ist (Sekunden Echtzeit)
-    retries: [u32; 3],
-    next_try: [f32; 3],
-    /// Neu angeforderte Dateien, deren Ergebnis noch aussteht (siehe splat::still_failed)
-    waiting: Vec<bevy::asset::AssetPath<'static>>,
+    /// Neue Versuche für fehlgeschlagene Dateien, je Datei gezählt
+    retries: crate::splat::Retries,
 }
 
 fn era_slot(era: Era) -> usize {
@@ -241,35 +238,17 @@ pub fn load_era_audio(mut commands: Commands, assets: Res<AssetServer>, prefs: R
 /// Fehlgeschlagene Klänge und Musik neu anfordern wie die Geländetexturen: Ein Aussetzer im Netz
 /// soll nicht für das ganze Spiel einen Klang kosten. Die Musik startet, sobald sie da ist.
 pub fn retry_audio(server: Res<AssetServer>, time: Res<Time<Real>>, mut sounds: ResMut<Sounds>, mut failures: MessageReader<bevy::asset::AssetLoadFailedEvent<AudioSource>>) {
-    use crate::splat::{retry_step, still_failed, Retry, MAX_RETRIES};
-    let now = time.elapsed_secs();
     for f in failures.read() {
-        sounds.waiting.retain(|w| *w != f.path);
+        sounds.retries.settled(&f.path);
     }
-    for slot in 0..3 {
-        let Sounds { banks, music, retries, next_try, waiting } = &mut *sounds;
-        let failed = still_failed(&server, banks[slot].iter().chain(music[slot].iter()), waiting);
-        if failed.is_empty() {
-            continue;
-        }
-        match retry_step(retries[slot], next_try[slot], now) {
-            Retry::Wait => {}
-            Retry::Now => {
-                retries[slot] += 1;
-                next_try[slot] = now + crate::splat::RETRY_GAP * retries[slot] as f32;
-                warn!("Klänge: {} Datei(en) nicht geladen, Versuch {} von {MAX_RETRIES}", failed.len(), retries[slot]);
-                for path in failed {
-                    server.reload(path.clone());
-                    waiting.push(path);
-                }
-            }
-            Retry::GiveUp => {
-                if retries[slot] == MAX_RETRIES {
-                    retries[slot] += 1;
-                    warn!("Klänge: {} Datei(en) fehlen, das Spiel läuft ohne sie", failed.len());
-                }
-            }
-        }
+    let Sounds { banks, music, retries } = &mut *sounds;
+    let files = banks.iter().flatten().chain(music.iter().flatten());
+    let (again, gone) = retries.step(&server, files, time.elapsed_secs());
+    if again > 0 {
+        warn!("Klänge: {again} Datei(en) nicht geladen, neuer Versuch");
+    }
+    if !gone.is_empty() {
+        warn!("Klänge: {} Datei(en) fehlen, das Spiel läuft ohne sie", gone.len());
     }
 }
 
@@ -474,12 +453,62 @@ mod tests {
             .add_systems(Update, (load_era_audio, retry_audio).chain());
         for _ in 0..3000 {
             app.update();
-            if app.world().resource::<Sounds>().retries[0] > crate::splat::MAX_RETRIES {
+            if app.world().resource::<Sounds>().retries.gave_up() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        panic!("nicht aufgegeben: {} Versuche", app.world().resource::<Sounds>().retries[0]);
+        panic!("nicht aufgegeben");
+    }
+
+    /// Jede Datei hat ihr eigenes Budget an neuen Versuchen: Ist eine endgültig verloren, bekommt
+    /// eine später ausfallende trotzdem ihre Versuche (Gegenprüfung F02)
+    #[test]
+    fn late_failed_sound_gets_its_own_retries() {
+        let dir = std::env::temp_dir().join(format!("ferrum-late-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() },
+            bevy::audio::AudioPlugin::default(),
+        ))
+        .init_resource::<Sounds>()
+        .add_systems(Update, retry_audio);
+        let server = app.world().resource::<AssetServer>().clone();
+        let step = |app: &mut App| {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        // die erste Datei fehlt für immer: alle Versuche verbraucht
+        let first: Handle<AudioSource> = server.load("first.ogg");
+        app.world_mut().resource_mut::<Sounds>().banks[0].push(first.clone());
+        for _ in 0..600 {
+            step(&mut app);
+        }
+        assert!(server.load_state(&first).is_failed());
+        // eine zweite fällt später aus und ist beim nächsten Versuch da
+        let second: Handle<AudioSource> = server.load("second.ogg");
+        app.world_mut().resource_mut::<Sounds>().banks[0].push(second.clone());
+        for _ in 0..500 {
+            step(&mut app);
+            if server.load_state(&second).is_failed() {
+                break;
+            }
+        }
+        assert!(server.load_state(&second).is_failed(), "zweiter Klang muss zunächst fehlen");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sounds/music.ogg"), dir.join("second.ogg")).unwrap();
+        let mut loaded = false;
+        for _ in 0..1500 {
+            step(&mut app);
+            if server.load_state(&second).is_loaded() {
+                loaded = true;
+                break;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loaded, "später ausgefallener Klang wird nicht neu angefordert");
     }
 
     /// Ein Klang, dessen Datei (noch) nicht geladen ist, belegt keinen der Stimmenplätze: Bevy würde
