@@ -96,7 +96,9 @@ pub fn add_sim(app: &mut App) {
                 construction::place_buildings,
                 construction::rebuild,
                 construction::construct,
-                construction::pioneer_repair,
+                // neue Baustellen (Bauen, Versetzen) brauchen ihre NetId vor dem Schnappschuss,
+                // sonst hängt die Zielwahl bei Gleichstand von Bevys Entity-Nummern ab
+                (construction::pioneer_repair, assign_ids).chain(),
                 units::snapshot,
                 nav::update_grid,
                 units::auto_target,

@@ -786,3 +786,90 @@ fn solo_modes_survive_nonsense_commands() {
         println!("Modus {i} (Aliens {aliens}, Mission {mission}): {} Einheiten, bis zu {aliens_seen} Aliens, Ausgang {:?}, Vorrat {stock:?}", units.iter(app.world()).count(), app.world().resource::<Outcome>());
     }
 }
+
+// ---------------------------------------------------------------- Verdachtspunkte aus der Codex-Gegenprüfung
+
+/// Zweimal versetzt, das zweite Mal noch während des Wiederaufbaus: heilt trotzdem nicht
+#[test]
+fn relocating_twice_does_not_heal() {
+    let mut app = duel_app();
+    let kind = BuildingKind::Geschuetzturm;
+    let a = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let b = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    let (e, tower) = build_here(&mut app, PLAYER, kind, a);
+    let max = app.world().get::<Health>(e).unwrap().max;
+    app.world_mut().get_mut::<Health>(e).unwrap().hp = max * 0.1;
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: tower, pos: b, rot: None })]);
+    for _ in 0..5 {
+        run(&mut app, vec![]);
+    }
+    let mut q = app.world_mut().query::<(&NetId, &Transform, &Structure)>();
+    let moved = *q.iter(app.world()).find(|r| r.2.0 == kind && flat(r.1.translation).distance(flat(b)) < 0.01).expect("versetzt").0;
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: moved, pos: a, rot: None })]);
+    for _ in 0..2000 {
+        run(&mut app, vec![]);
+    }
+    let mut q = app.world_mut().query::<(&Transform, &Structure, &Health, Has<Construction>)>();
+    let (_, _, h, building) = q.iter(app.world()).find(|r| r.1.0 == kind && flat(r.0.translation).distance(flat(a)) < 0.01).expect("zurückversetzt");
+    assert!(!building, "Aufbau fertig");
+    assert!((h.hp / max - 0.1).abs() < 1e-3, "Lebenspunkte nach zweimal Versetzen: {:.0} %", h.hp / max * 100.0);
+}
+
+/// Zwei Gebäude im selben Tick auf denselben Platz versetzt: nur eines darf dort landen
+#[test]
+fn two_buildings_cannot_move_onto_the_same_spot() {
+    let mut app = duel_app();
+    let kind = BuildingKind::Geschuetzturm;
+    let a = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let b = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    let target = player_hq() + Vec3::new(9.0, 0.0, -12.0);
+    let (_, first) = build_here(&mut app, PLAYER, kind, a);
+    let (_, second) = build_here(&mut app, PLAYER, kind, b);
+    let moves = [first, second].map(|id| (PLAYER, Cmd::Relocate { building: id, pos: target, rot: None }));
+    run(&mut app, moves.to_vec());
+    let there = structures_of(&mut app, kind).into_iter().filter(|s| flat(s.0).distance(flat(target)) < 0.01).count();
+    assert_eq!(there, 1, "Gebäude am selben Platz: {:?}", structures_of(&mut app, kind));
+}
+
+/// Zwei im selben Tick gesetzte Baustellen: welche ein Gegner zuerst angreift, hängt nicht davon ab,
+/// welche internen Nummern (Entity) Bevy gerade vergibt – die sind auf beiden Rechnern verschieden
+#[test]
+fn fresh_sites_get_the_same_net_ids_and_target_on_both_peers() {
+    let outcome = |reverse: bool| -> (Vec<(i32, i32, u32)>, Vec3) {
+        let mut app = duel_app();
+        let a = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+        let b = a - Vec3::Z * 10.0;
+        let world = app.world_mut();
+        // freie Entity-Nummern in anderer Reihenfolge hinterlassen
+        let mut spare: Vec<Entity> = (0..512).map(|_| world.spawn_empty().id()).collect();
+        if reverse {
+            spare.reverse();
+        }
+        for e in spare {
+            world.despawn(e);
+        }
+        let mut units = world.query::<(Entity, &Team, &Unit, &mut Transform)>();
+        let mut attacker = None;
+        for (e, team, unit, mut t) in units.iter_mut(world) {
+            if *team == PLAYER {
+                t.translation.x += 50.0;
+            } else if unit.kind == UnitKind::Panzer && attacker.is_none() {
+                attacker = Some(e);
+                t.translation = a.midpoint(b);
+            }
+        }
+        let place = |pos| (PLAYER, Cmd::Place { kind: BuildingKind::Geschuetzturm, pos, rot: None });
+        run(&mut app, vec![place(a), place(b)]);
+        run(&mut app, vec![]);
+        let mut q = app.world_mut().query::<(&NetId, &Transform, &Structure)>();
+        let mut ids: Vec<(i32, i32, u32)> = q.iter(app.world()).filter(|r| r.2.0 == BuildingKind::Geschuetzturm).map(|r| (r.1.translation.x as i32, r.1.translation.z as i32, r.0.0)).collect();
+        ids.sort();
+        let target = app.world().get::<AttackTarget>(attacker.unwrap()).map(|t| t.0);
+        let at = target.map(|t| flat(app.world().get::<Transform>(t).unwrap().translation)).unwrap_or(Vec3::NAN);
+        (ids, at)
+    };
+    let (ids_a, at_a) = outcome(false);
+    let (ids_b, at_b) = outcome(true);
+    assert_eq!(ids_a, ids_b, "Baustellen bekommen andere NetIds");
+    assert!(at_a.distance(at_b) < 0.01, "anderes Ziel: {at_a} gegen {at_b}");
+}

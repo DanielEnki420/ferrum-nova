@@ -72,7 +72,7 @@ pub fn snapshot(
 ) {
     let mut items = Vec::with_capacity(snap.len() + 8);
     for (e, t, team, u, b, wall, gate, id) in &q {
-        // ohne NetId (nur in Tests): ans Ende, in Entity-Reihenfolge
+        // ohne NetId (nur Testaufbauten; im Spiel vergibt assign_ids sie vorher): ans Ende, in Entity-Reihenfolge
         let key = id.map_or(u32::MAX - 1_000_000 + e.index_u32().min(999_999), |i| i.0);
         items.push((
             key,

@@ -601,7 +601,7 @@ pub fn rebuild(
     kit: Res<ModelKit>,
     sites: SiteQuery,
     pioneers: PioneerQuery,
-    buildings: Query<(&Transform, &Team, &Structure, &Health, Option<&Construction>), Without<Hq>>,
+    buildings: Query<(&Transform, &Team, &Structure, &Health, Option<&Construction>, Has<KeepsHp>), Without<Hq>>,
     walls: Query<(Entity, &Transform, &Team, &Structure)>,
     nodes: Query<&Transform, With<ResourceNode>>,
     mut fx: MessageWriter<FxEvent>,
@@ -614,7 +614,7 @@ pub fn rebuild(
         if done.contains(&r.building) {
             continue;
         }
-        let Ok((t, team, s, hp, building)) = buildings.get(r.building) else { continue };
+        let Ok((t, team, s, hp, building, keeps_hp)) = buildings.get(r.building) else { continue };
         if *team != r.team {
             continue;
         }
@@ -649,7 +649,8 @@ pub fn rebuild(
                 // ein noch unfertiges Gebäude macht dort weiter, wo es war (Versetzen spart keine Bauzeit)
                 let progress = building.map_or(RELOCATE_PROGRESS, |c| c.progress.min(RELOCATE_PROGRESS));
                 commands.entity(e).insert((Construction { progress, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
-                if building.is_none() {
+                // auch beim erneuten Versetzen während des Wiederaufbaus (sonst heilt zweimal Versetzen)
+                if building.is_none() || keeps_hp {
                     commands.entity(e).insert(KeepsHp);
                 }
                 list.push(Site { pos: to, radius: kind.radius(), team: r.team, wall: kind.is_wall(), gate: kind == BuildingKind::Tor, reach: false });
