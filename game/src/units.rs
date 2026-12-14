@@ -545,7 +545,7 @@ pub fn harvest(
             .iter()
             .filter(|(dt, _, _)| dt == team)
             .map(|(_, p, r)| (*p, *r))
-            .min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me)));
+            .min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me)).then(a.0.x.total_cmp(&b.0.x)).then(a.0.z.total_cmp(&b.0.z)));
         // Flucht: beim Anfahren oder Abbauen bewaffnete Gegner in der Nähe → zur Abladestelle
         if matches!(h.state, HarvestState::ToNode | HarvestState::Mining(_)) && danger(*team, me, HARVEST_FLEE) {
             if let Some(n) = h.node.take()
@@ -584,7 +584,7 @@ pub fn harvest(
                 {
                     *c = c.saturating_sub(1);
                 }
-                let mut best: Option<(Entity, f32)> = None;
+                let mut best: Option<(Entity, f32, f32, f32)> = None;
                 for (ne, nt, n) in &nodes {
                     if n.amount == 0 {
                         continue;
@@ -599,14 +599,17 @@ pub fn harvest(
                     let stay = if old == Some(ne) { 10.0 } else { 0.0 };
                     // die einmalige Anfahrt zählt nur ein Viertel
                     let d = to_depot + np.distance(me) * 0.25 + kind + busy + risk - stay;
-                    if best.is_none_or(|(_, bd)| d < bd) {
-                        best = Some((ne, d));
+                    // Gleichstand nach Lage entscheiden, nicht nach der Reihenfolge der Abfrage:
+                    // die ist im Duell auf beiden Rechnern verschieden
+                    let key = (d, np.x, np.z);
+                    if best.is_none_or(|(_, bd, bx, bz)| key.0 < bd || (key.0 == bd && (key.1, key.2) < (bx, bz))) {
+                        best = Some((ne, d, np.x, np.z));
                     }
                 }
                 match best {
                     // nur gefährliche Felder: an der Abladestelle warten
-                    Some((_, d)) if d >= DANGER_COST => {}
-                    Some((ne, _)) => {
+                    Some((_, d, _, _)) if d >= DANGER_COST => {}
+                    Some((ne, ..)) => {
                         h.node = Some(ne);
                         h.auto = true;
                         h.state = HarvestState::ToNode;

@@ -156,6 +156,30 @@ fn sammler_spread_over_fields() {
     assert_eq!((on(a), on(b)), (2, 2), "Sammler nicht verteilt");
 }
 
+/// Bei gleich guten Feldern entscheidet die Lage, nicht die Reihenfolge, in der die Felder entstanden
+/// sind (im Duell auf beiden Rechnern verschieden)
+#[test]
+fn field_choice_does_not_depend_on_spawn_order() {
+    let pick = |reverse: bool| {
+        let mut app = app();
+        app.insert_resource(Stock([[0, 0], [0, 0]]));
+        app.add_systems(Update, harvest);
+        spawn_hq(&mut app, PLAYER, player_hq());
+        let mut spots = vec![player_hq() + Vec3::new(20.0, 0.0, 0.0), player_hq() + Vec3::new(0.0, 0.0, -20.0)];
+        if reverse {
+            spots.reverse();
+        }
+        for p in spots {
+            spawn_node(&mut app, p, ResKind::Ferrit);
+        }
+        let e = unit(&mut app, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(3.0, 0.0, -3.0), 1.0);
+        app.update();
+        let n = node_of(&app, e).expect("kein Feld");
+        flat(pos_of(&app, n))
+    };
+    assert_eq!(pick(false), pick(true));
+}
+
 /// Das Feld zählt nach dem Weg zur nächsten Abladestelle: lieber das Feld an der Raffinerie als
 /// das, das gerade am nächsten liegt, aber weit von jeder Abladestelle entfernt ist
 #[test]
@@ -1295,6 +1319,8 @@ fn colony_balance() {
     use crate::units::{auto_target, check_outcome, combat, deaths, production, projectiles};
     let foe = std::env::var("FOE").unwrap_or_default();
     let raid = std::env::var("RAID").is_ok_and(|v| v == "1");
+    // STUCK=1: mit Wegsuche rechnen und Hänger der Aliens zählen
+    let stuck_check = std::env::var("STUCK").is_ok_and(|v| v == "1");
     let diffs: Vec<Difficulty> = match std::env::var("DIFF").as_deref() {
         Ok("leicht") => vec![Difficulty::Leicht],
         Ok("normal") => vec![Difficulty::Normal],
@@ -1334,6 +1360,13 @@ fn colony_balance() {
                 )
                     .chain(),
             );
+            if stuck_check {
+                app.init_resource::<crate::nav::NavGrid>().init_resource::<crate::nav::PathQueue>();
+                app.add_systems(Update, crate::nav::update_grid.after(snapshot).before(auto_target));
+                app.add_systems(Update, (crate::orders::follow_orders, crate::nav::plan_paths).chain().after(combat).before(movement));
+            }
+            let mut last_pos: std::collections::HashMap<Entity, Vec3> = Default::default();
+            let mut stuck: std::collections::BTreeMap<String, u32> = Default::default();
             spawn_hq(&mut app, PLAYER, player_hq());
             spawn_fields(&mut app);
             let ring = |i: usize, r: f32| {
@@ -1383,6 +1416,37 @@ fn colony_balance() {
                 app.update();
                 if step % 10 != 0 {
                     continue;
+                }
+                if stuck_check && step % 100 == 0 {
+                    let w = app.world_mut();
+                    let targets: std::collections::HashMap<Entity, (Vec3, f32)> = w
+                        .query::<(Entity, &Transform, Option<&Building>, Option<&Unit>)>()
+                        .iter(w)
+                        .map(|(e, t, b, u)| (e, (t.translation, b.map_or(u.map_or(1.0, |u| u.radius), |b| b.radius))))
+                        .collect();
+                    let mut now = std::collections::HashMap::new();
+                    for (e, t, team, u, mv, atk, wpn) in w.query::<(Entity, &Transform, &Team, &Unit, Option<&MoveTo>, Option<&AttackTarget>, Option<&Weapon>)>().iter(w) {
+                        now.insert(e, t.translation);
+                        if *team != ENEMY || (mv.is_none() && atk.is_none()) {
+                            continue;
+                        }
+                        let Some(prev) = last_pos.get(&e) else { continue };
+                        if flat(*prev).distance(flat(t.translation)) > 1.0 {
+                            continue;
+                        }
+                        let what = match (atk.and_then(|a| targets.get(&a.0)), wpn) {
+                            (Some((tp, tr)), Some(wp)) => {
+                                let d = flat(*tp).distance(flat(t.translation)) - tr;
+                                if d <= wp.range {
+                                    continue;
+                                }
+                                format!("Angriff, {:.0} m zu weit", d - wp.range)
+                            }
+                            _ => "Fahrt".to_string(),
+                        };
+                        *stuck.entry(format!("{:?}: {what}", u.kind)).or_default() += 1;
+                    }
+                    last_pos = now;
                 }
                 let w = app.world_mut();
                 let clock = w.resource::<Eclipse>().clock;
@@ -1466,6 +1530,9 @@ fn colony_balance() {
             );
             for l in lines {
                 println!("{l}");
+            }
+            if stuck_check {
+                println!("  Hänger der Gegner (je 10-s-Fenster): {stuck:?}");
             }
         }
     }
