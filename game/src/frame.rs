@@ -1104,7 +1104,7 @@ pub fn update_frame(
                 (None, true) => "SIEG",
                 (None, false) => "NIEDERLAGE",
                 (Some(_), true) if last => "KAMPAGNE ABGESCHLOSSEN",
-                (Some(_), true) => "MISSION ERFUELLT",
+                (Some(_), true) => "MISSION ERFÜLLT",
                 (Some(_), false) => "MISSION GESCHEITERT",
             }
             .into();

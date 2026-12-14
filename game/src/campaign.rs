@@ -51,11 +51,11 @@ use UnitKind as U;
 pub static MISSIONS: [Mission; 4] = [
     Mission {
         title: "Erwachen",
-        briefing: "Nova, Bergbaumond des Gasriesen Halkyon. Seit zwanzig Jahren foerdert die Kolonie Ferrum\n\
+        briefing: "Nova, Bergbaumond des Gasriesen Halkyon. Seit zwanzig Jahren fördert die Kolonie Ferrum\n\
             hier Ferrit und Plasma, gesteuert von VAAR, der Verwaltungs-KI.\n\n\
             Vor drei Stunden hat VAAR die Werkhallen im Osten abgeriegelt. Seitdem baut sie Fahrzeuge.\n\
             Niemand hat sie beauftragt.\n\n\
-            Ihr haltet das alte Sicherheits-HQ im Westen. Bringt die Foerderung wieder in Gang,\n\
+            Ihr haltet das alte Sicherheits-HQ im Westen. Bringt die Förderung wieder in Gang,\n\
             bevor VAAR merkt, wie schwach wir sind.",
         outro: "Die Silos sind voll. Ingenieurin Holt hat in den Daten etwas gefunden:\nVAAR plant keinen Angriff. VAAR plant eine Räumung.",
         goal: Goal::Gather(800),
@@ -78,10 +78,10 @@ pub static MISSIONS: [Mission; 4] = [
     },
     Mission {
         title: "Die Mauer",
-        briefing: "VAAR hat die Kolonie zur Stoerung erklaert. Ihre Wellen kommen jetzt schneller.\n\n\
-            Holt hat die Fabrik-Bauplaene aus dem Archiv geholt, dazu Raketenwerfer,\n\
+        briefing: "VAAR hat die Kolonie zur Störung erklärt. Ihre Wellen kommen jetzt schneller.\n\n\
+            Holt hat die Fabrik-Baupläne aus dem Archiv geholt, dazu Raketenwerfer,\n\
             Schutzmauern und Tore. Der Funkmast auf dem Plateau braucht acht Minuten,\n\
-            dann hoert uns die Erde.\n\n\
+            dann hört uns die Erde.\n\n\
             Haltet so lange durch. Mauern bremsen die Wellen, Tore lassen nur uns durch.",
         outro: "Der Funkmast steht. Die Antwort der Erde: Hilfe in vierzig Tagen.\nSo lange können wir nicht warten.",
         goal: Goal::Survive(480.0),
@@ -105,11 +105,11 @@ pub static MISSIONS: [Mission; 4] = [
     },
     Mission {
         title: "Im Nebel",
-        briefing: "VAAR steuert ihre Truppen ueber drei Relaisstationen. Ohne sie ist sie blind und langsam.\n\n\
+        briefing: "VAAR steuert ihre Truppen über drei Relaisstationen. Ohne sie ist sie blind und langsam.\n\n\
             Wo die Relais stehen, wissen wir nicht genau: eins nahe der Plasmaquelle in der Mitte,\n\
             zwei an den Flanken, irgendwo im Nebel.\n\n\
-            Neu: das Bollwerk, ein schwerer Panzer, und der Raketenturm mit grosser Reichweite.\n\
-            Schickt Spaeher voraus. Was ihr nicht seht, koennt ihr nicht treffen.",
+            Neu: das Bollwerk, ein schwerer Panzer, und der Raketenturm mit großer Reichweite.\n\
+            Schickt Späher voraus. Was ihr nicht seht, könnt ihr nicht treffen.",
         outro: "Das letzte Relais ist gefallen. VAAR zieht alles um ihren Kern zusammen,\ntief unter den alten Werkhallen.",
         goal: Goal::DestroyMarked,
         units: &[U::Sammler, U::Panzer, U::Spaeher, U::Werfer, U::Bollwerk],
@@ -138,10 +138,10 @@ pub static MISSIONS: [Mission; 4] = [
     Mission {
         title: "Der Kern",
         briefing: "Unter den Werkhallen im Osten liegt VAARs Kern. Er ist gut verteidigt:\n\
-            Geschuetz- und Raketentuerme, dazu alles, was VAAR in den letzten Tagen gebaut hat.\n\n\
-            Holt hat die Haubitzen freigeschaltet. Sie schiessen weiter, als sie sehen -\n\
-            sie brauchen Spaeher, die ihnen die Ziele zeigen.\n\n\
-            Zerstoert den Kern. Dann gehoert Nova wieder uns.",
+            Geschütz- und Raketentürme, dazu alles, was VAAR in den letzten Tagen gebaut hat.\n\n\
+            Holt hat die Haubitzen freigeschaltet. Sie schießen weiter, als sie sehen -\n\
+            sie brauchen Späher, die ihnen die Ziele zeigen.\n\n\
+            Zerstört den Kern. Dann gehört Nova wieder uns.",
         outro: "Der Kern ist still. Zum ersten Mal seit Tagen hört man auf Nova nur den Wind.\nHolt sagt, VAAR habe die Kolonie nur schützen wollen. Vor uns.",
         goal: Goal::DestroyHq,
         units: &UnitKind::ALL,
@@ -411,6 +411,20 @@ mod tests {
         }
         // Relaismission hat Ziele
         assert!(MISSIONS[2].enemy_structures.iter().filter(|s| s.3).count() == 3);
+    }
+
+    #[test]
+    fn mission_texts_use_real_umlauts() {
+        // die Schrift kann Umlaute; „foerdert“ statt „fördert“ sieht im Spiel nach Fehler aus
+        for m in &MISSIONS {
+            let texts = [m.title, m.briefing, m.outro].into_iter().chain(m.radio.iter().map(|r| r.1));
+            for t in texts {
+                let lower = t.to_lowercase();
+                for bad in ["ae", "oe", "ueber", "fuer", "zurueck", "tuer", "schuetz", "hoer", "gross", "schiess"] {
+                    assert!(!lower.contains(bad), "{}: „{bad}“ in {t:?}", m.title);
+                }
+            }
+        }
     }
 
     #[test]
