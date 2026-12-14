@@ -616,12 +616,24 @@ impl Stock {
     }
 }
 
+/// Ausgang der Partie, immer aus Sicht von Team 0 (`PLAYER`)
 #[derive(Resource, Default, PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Outcome {
     #[default]
     Running,
     Won,
     Lost,
+}
+
+impl Outcome {
+    /// Hat `team` gewonnen? `None`, solange die Partie läuft. Der Gast im Duell (Team 1) sieht
+    /// den Ausgang umgekehrt.
+    pub fn won_for(self, team: Team) -> Option<bool> {
+        match self {
+            Outcome::Running => None,
+            o => Some((o == Outcome::Won) == (team == PLAYER)),
+        }
+    }
 }
 
 /// Kleiner deterministischer Zufallsgenerator (kein externes Crate nötig, auch im Browser)
@@ -667,4 +679,19 @@ pub fn enemy_hq() -> Vec3 {
 
 pub fn flat(v: Vec3) -> Vec3 {
     Vec3::new(v.x, 0.0, v.z)
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    #[test]
+    fn outcome_is_seen_from_each_side() {
+        assert_eq!(Outcome::Running.won_for(PLAYER), None);
+        assert_eq!(Outcome::Won.won_for(PLAYER), Some(true));
+        assert_eq!(Outcome::Lost.won_for(PLAYER), Some(false));
+        // der Gast im Duell: umgekehrt
+        assert_eq!(Outcome::Won.won_for(ENEMY), Some(false));
+        assert_eq!(Outcome::Lost.won_for(ENEMY), Some(true));
+    }
 }

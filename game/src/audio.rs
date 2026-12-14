@@ -301,14 +301,15 @@ pub fn game_sounds(
     }
     *pings = alerts.pings.len();
     if *last_outcome != Some(*outcome) {
-        match *outcome {
-            Outcome::Won => {
+        // Sieg oder Niederlage aus Sicht dieses Rechners (der Gast im Duell sieht es umgekehrt)
+        match outcome.won_for(crate::net::me()) {
+            Some(true) => {
                 out.write(PlaySfx::ui(Sfx::Victory));
             }
-            Outcome::Lost => {
+            Some(false) => {
                 out.write(PlaySfx::ui(Sfx::Defeat));
             }
-            Outcome::Running => {}
+            None => {}
         }
         *last_outcome = Some(*outcome);
     }

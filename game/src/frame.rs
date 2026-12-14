@@ -1085,8 +1085,7 @@ pub fn update_frame(
     if ended && !*shown_end {
         *shown_end = true;
         let mission = crate::campaign::current(&cfg);
-        // Won/Lost gilt aus Sicht von Team 0; der Gast im Duell sieht es umgekehrt
-        let won = (*outcome == Outcome::Won) == (crate::net::me() == PLAYER);
+        let won = outcome.won_for(crate::net::me()) == Some(true);
         let left = net.as_ref().is_some_and(|n| n.status == crate::net::Status::PeerLeft);
         let last = cfg.mission as usize == crate::campaign::MISSIONS.len();
         let colony = colony.as_deref().filter(|c| c.active);
