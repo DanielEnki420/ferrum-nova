@@ -306,8 +306,12 @@ pub fn follow_orders(
             continue;
         }
         if let Some(mut p) = patrol {
-            // umkehren, wenn das Ziel erreicht ist
-            if flat(t.translation).distance(flat(p.b)) < 2.5 {
+            // umkehren, wenn das Ziel erreicht ist. Ist es versperrt (Gebäude, Nachbarn), endet die
+            // Fahrt schon davor: dann zählt, dass die Einheit näher am Ziel als am Start steht,
+            // sonst bekäme sie hier jeden Takt dasselbe unerreichbare Ziel
+            let me = flat(t.translation);
+            let (da, db) = (me.distance(flat(p.a)), me.distance(flat(p.b)));
+            if db < 2.5 || db < da {
                 let (a, b) = (p.a, p.b);
                 p.a = b;
                 p.b = a;

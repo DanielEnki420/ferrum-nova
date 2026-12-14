@@ -1113,6 +1113,37 @@ fn unit_drives_around_a_wall() {
     assert!(closest_to_wall > 1.2, "durch die Mauer gefahren (Abstand {closest_to_wall})");
 }
 
+/// Patrouille mit versperrtem Endpunkt (z. B. ein Formationsplatz in einem Gebäude): die Einheit
+/// hält am nächsten erreichbaren Punkt und kehrt dort um, statt für immer davor zu stehen
+#[test]
+fn patrol_turns_around_at_a_blocked_end() {
+    let mut app = nav_app();
+    app.add_systems(Update, follow_orders.before(snapshot));
+    let b = Vec3::new(12.0, 0.0, 0.0);
+    app.world_mut().spawn((
+        Transform::from_translation(terrain::on_ground(b)),
+        PLAYER,
+        Health { hp: 1000.0, max: 1000.0 },
+        Building { radius: BuildingKind::Fabrik.radius() },
+        Structure(BuildingKind::Fabrik),
+    ));
+    let a = Vec3::new(-15.0, 0.0, 0.0);
+    let tank = unit(&mut app, PLAYER, UnitKind::Panzer, a, 1.0);
+    let m = member(&app, tank);
+    order(&mut app, |c| issue_group_move(c, &[m], b, None, MoveKind::Patrol, false));
+    let (mut near_b, mut back) = (f32::MAX, false);
+    for _ in 0..600 {
+        app.update();
+        let p = flat(pos_of(&app, tank));
+        near_b = near_b.min(p.distance(b));
+        if near_b < 9.0 && p.distance(a) < 3.0 {
+            back = true;
+        }
+    }
+    assert!(near_b < 9.0, "nicht bis zur Fabrik gekommen: {near_b}");
+    assert!(back, "steht vor dem versperrten Endpunkt fest (am nächsten {near_b:.1} m), bei {}", pos_of(&app, tank));
+}
+
 /// Ein Ziel hinter einer geschlossenen Mauer: die Einheit im Angriffsmarsch nimmt ein Mauerstück ins Visier
 #[test]
 fn attack_move_breaches_closed_wall() {
