@@ -507,6 +507,30 @@ fn wave_gathers_advances_and_retreats() {
     }
 }
 
+/// Reserve, die ein paar Meter neben ihrem Platz steht (Nachbarn lassen sie nicht ganz hin), wird
+/// nicht immer wieder losgeschickt: sonst schiebt sie sich endlos fest, gilt als angekommen und
+/// bekommt den nächsten Fahrbefehl
+#[test]
+fn reserve_near_its_spot_is_left_alone() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, (snapshot, enemy_ai).chain());
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    app.world_mut().resource_mut::<AiState>().next_attack = f32::INFINITY;
+    let near = unit(&mut app, ENEMY, UnitKind::Panzer, Vec3::ZERO, 1.0);
+    let far = unit(&mut app, ENEMY, UnitKind::Panzer, Vec3::ZERO, 1.0);
+    for (e, off) in [(near, 6.0), (far, 12.0)] {
+        let spot = crate::ai::rally() + crate::ai::jitter(e);
+        app.world_mut().entity_mut(e).insert((AiRole::Reserve, Transform::from_translation(spot + Vec3::new(off, 0.0, 0.0))));
+    }
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!(app.world().get::<MoveTo>(near).is_none(), "6 m neben dem Platz: wird wieder losgeschickt");
+    assert!(app.world().get::<MoveTo>(far).is_some(), "12 m neben dem Platz: muss zurück");
+}
+
 /// Schwer beschädigte Einheiten fahren zum HQ und werden dort repariert
 #[test]
 fn damaged_unit_retreats_and_repairs() {
@@ -1745,7 +1769,8 @@ fn stuck_units_report() {
             }
         });
         app.world_mut().flush();
-        let mut last: Map<Entity, Vec3> = Map::new();
+        // Lage und Ziel (Fahrziel bzw. Angriffsziel) bei der letzten Messung
+        let mut last: Map<Entity, (Vec3, Option<Vec3>, Option<Entity>)> = Map::new();
         let mut stuck: Map<String, u32> = Map::new();
         let mut examples: Vec<String> = Vec::new();
         for step in 0..9000 {
@@ -1790,15 +1815,25 @@ fn stuck_units_report() {
             };
             let now_units: Vec<(&Entity, &Vec3)> = now_units.iter().map(|(e, p)| (e, p)).collect();
             let mut q = app.world_mut().query::<(Entity, &Transform, &Team, &Unit, Option<&MoveTo>, Option<&AttackTarget>, Option<&Weapon>, Option<&crate::nav::Path>, Has<AttackMove>, Option<&crate::ai::AiRole>)>();
-            let mut now: Map<Entity, Vec3> = Map::new();
+            let mut now: Map<Entity, (Vec3, Option<Vec3>, Option<Entity>)> = Map::new();
             for (e, t, team, u, mv, atk, w, path, amove, role) in q.iter(app.world()) {
-                now.insert(e, t.translation);
+                now.insert(e, (t.translation, mv.map(|m| m.0), atk.map(|a| a.0)));
                 // Sammler fahren in ~10 s eine ganze Runde: im 10-s-Fenster kein Maß für Hänger
                 if (mv.is_none() && atk.is_none()) || u.kind == UnitKind::Sammler {
                     continue;
                 }
-                let Some(prev) = last.get(&e) else { continue };
+                let Some((prev, prev_goal, prev_target)) = last.get(&e) else { continue };
                 if flat(t.translation).distance(flat(*prev)) > 1.0 {
+                    continue;
+                }
+                // nur wer schon bei der letzten Messung dasselbe Ziel hatte: ein gerade erteilter
+                // Befehl ist kein Hänger
+                let same_goal = match (mv, prev_goal) {
+                    (Some(m), Some(pg)) => flat(m.0 - *pg).length() < 2.0,
+                    _ => false,
+                };
+                let same_target = atk.is_some_and(|a| Some(a.0) == *prev_target);
+                if !same_goal && !same_target {
                     continue;
                 }
                 let (what, detail) = match (atk, w) {

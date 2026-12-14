@@ -178,7 +178,7 @@ pub fn value(k: UnitKind) -> f32 {
 }
 
 /// Kleiner fester Versatz je Einheit, damit sich Gruppen nicht auf einem Punkt stapeln
-fn jitter(e: Entity) -> Vec3 {
+pub(crate) fn jitter(e: Entity) -> Vec3 {
     let i = e.index().index() as f32;
     Vec3::new((i * 2.399).cos(), 0.0, (i * 2.399).sin()) * (2.0 + (i * 0.618).fract() * 4.0)
 }
@@ -582,7 +582,9 @@ pub fn enemy_ai(
             }
             Some(AiRole::Reserve) => {
                 let spot = rally() + jitter(o.e);
-                if !moving && !attacking && !retreating && flat(o.pos).distance(flat(spot)) > 4.0 {
+                // erst bei deutlichem Abstand zurückschicken: nahe am Platz gilt eine Einheit als
+                // angekommen, auch wenn Nachbarn sie nicht ganz hinlassen
+                if !moving && !attacking && !retreating && flat(o.pos).distance(flat(spot)) > 8.0 {
                     commands.entity(o.e).insert((MoveTo(spot), AttackMove));
                 }
             }
