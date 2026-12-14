@@ -467,6 +467,56 @@ fn relocate_moves_and_rebuilds() {
     assert_eq!(app.world().resource::<Stock>().0, before);
 }
 
+/// Versetzen spart keine Bauzeit: ein Gebäude, das erst begonnen ist, fängt am neuen Platz nicht
+/// bei der Hälfte an
+#[test]
+fn relocating_an_unfinished_building_does_not_skip_construction() {
+    let mut app = duel_app();
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    run(&mut app, vec![(PLAYER, Cmd::Place { kind: BuildingKind::Geschuetzturm, pos, rot: None })]);
+    let towers = structures_of(&mut app, BuildingKind::Geschuetzturm);
+    let started = towers.iter().find(|t| flat(t.0).distance(flat(pos)) < 0.01).and_then(|t| t.2).expect("im Bau");
+    assert!(started < 0.1, "gerade erst begonnen: {started}");
+    let mut q = app.world_mut().query::<(&NetId, &Transform, &Structure)>();
+    let id = *q.iter(app.world()).find(|r| r.2.0 == BuildingKind::Geschuetzturm && flat(r.1.translation).distance(flat(pos)) < 0.01).expect("Turm").0;
+    let to = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: id, pos: to, rot: None })]);
+    let towers = structures_of(&mut app, BuildingKind::Geschuetzturm);
+    let moved = towers.iter().find(|t| flat(t.0).distance(flat(to)) < 0.01).expect("versetzt");
+    assert!(moved.2.is_some_and(|p| p < 0.1), "Baufortschritt nach dem Versetzen: {:?}", moved.2);
+}
+
+/// Zwei gleich beschädigte Gebäude neben einem Pionier: Welches er repariert, hängt nicht davon ab,
+/// in welcher Reihenfolge Bevy die Gebäude intern speichert (auf beiden Rechnern dasselbe)
+#[test]
+fn pioneer_picks_the_same_building_on_both_machines() {
+    let repaired = |marked: bool| -> Vec<f32> {
+        let mut app = duel_app();
+        let base = player_hq() + Vec3::new(14.0, 0.0, -2.0);
+        let (a, _) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, base);
+        let (b, _) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, base + Vec3::new(0.0, 0.0, -7.0));
+        for e in [a, b] {
+            app.world_mut().get_mut::<Health>(e).unwrap().hp *= 0.5;
+        }
+        if marked {
+            // nur die interne Speicherreihenfolge ändert sich, nicht die Simulation
+            app.world_mut().entity_mut(a).insert(Noise);
+        }
+        app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let mut c = Commands::new(&mut queue, world);
+            crate::world::spawn_unit(&mut c, &kit, PLAYER, UnitKind::Pionier, base + Vec3::new(4.0, 0.0, -3.5));
+            queue.apply(world);
+        });
+        // ein Tick: genau einer bekommt Lebenspunkte (danach wechselt der Pionier zum schwächeren)
+        run(&mut app, vec![]);
+        [a, b].iter().map(|e| app.world().get::<Health>(*e).unwrap().hp).collect()
+    };
+    let plain = repaired(false);
+    assert!(plain[0] != plain[1], "genau einer wird repariert: {plain:?}");
+    assert_eq!(plain, repaired(true));
+}
+
 /// Neue Mauerlinien rasten an Mauerenden ein: Ende eines Stücks liegt 1 m von der Mitte entlang der Linie
 #[test]
 fn wall_ends_lie_on_the_line() {

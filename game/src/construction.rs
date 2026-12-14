@@ -40,7 +40,8 @@ pub struct RebuildRequest {
 
 /// Anteil der Baukosten, den ein Abriss zurückgibt
 pub const REFUND: f32 = 0.5;
-/// Versetzte Gebäude bauen sich ab dieser Fortschrittsmarke neu auf (halbe Bauzeit)
+/// Versetzte Gebäude bauen sich ab dieser Fortschrittsmarke neu auf (halbe Bauzeit);
+/// unfertige behalten ihren geringeren Fortschritt
 pub const RELOCATE_PROGRESS: f32 = 0.5;
 
 /// Erstattung beim Abriss
@@ -594,7 +595,7 @@ pub fn rebuild(
     kit: Res<ModelKit>,
     sites: SiteQuery,
     pioneers: PioneerQuery,
-    buildings: Query<(&Transform, &Team, &Structure, &Health), Without<Hq>>,
+    buildings: Query<(&Transform, &Team, &Structure, &Health, Option<&Construction>), Without<Hq>>,
     walls: Query<(Entity, &Transform, &Team, &Structure)>,
     nodes: Query<&Transform, With<ResourceNode>>,
     mut fx: MessageWriter<FxEvent>,
@@ -607,7 +608,7 @@ pub fn rebuild(
         if done.contains(&r.building) {
             continue;
         }
-        let Ok((t, team, s, hp)) = buildings.get(r.building) else { continue };
+        let Ok((t, team, s, hp, building)) = buildings.get(r.building) else { continue };
         if *team != r.team {
             continue;
         }
@@ -639,7 +640,9 @@ pub fn rebuild(
                     }
                 }
                 let e = spawn_structure(&mut commands, &kit, r.team, kind, to, Some(rot.unwrap_or(t.rotation)));
-                commands.entity(e).insert((Construction { progress: RELOCATE_PROGRESS, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
+                // ein noch unfertiges Gebäude macht dort weiter, wo es war (Versetzen spart keine Bauzeit)
+                let progress = building.map_or(RELOCATE_PROGRESS, |c| c.progress.min(RELOCATE_PROGRESS));
+                commands.entity(e).insert((Construction { progress, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
                 list.push(Site { pos: to, radius: kind.radius(), team: r.team, wall: kind.is_wall(), gate: kind == BuildingKind::Tor, reach: false });
                 fx.write(FxEvent::BuildDust { pos: terrain::on_ground(to), radius: kind.radius() });
             }
@@ -715,7 +718,7 @@ pub fn pioneer_repair(
     mut commands: Commands,
     time: Res<Time>,
     pioneers: Query<(&Transform, &Team, &Unit), Without<Building>>,
-    mut buildings: Query<(Entity, &Transform, &Team, &Building, &mut Health, Has<Repairing>), (Without<Construction>, Without<Unit>)>,
+    mut buildings: Query<(Entity, &Transform, &Team, &Building, &mut Health, Has<Repairing>, Option<&NetId>), (Without<Construction>, Without<Unit>)>,
 ) {
     let mut targets: Vec<Entity> = Vec::new();
     for (pt, pteam, u) in &pioneers {
@@ -724,15 +727,16 @@ pub fn pioneer_repair(
         }
         let best = buildings
             .iter()
-            .filter(|(_, t, team, b, h, _)| *team == pteam && h.hp < h.max && flat(t.translation).distance(flat(pt.translation)) < b.radius + PIONEER_REACH)
-            .min_by(|a, b| (a.4.hp / a.4.max).total_cmp(&(b.4.hp / b.4.max)))
+            .filter(|(_, t, team, b, h, ..)| *team == pteam && h.hp < h.max && flat(t.translation).distance(flat(pt.translation)) < b.radius + PIONEER_REACH)
+            // bei Gleichstand die kleinere NetId: auf beiden Rechnern dasselbe Gebäude (Duell)
+            .min_by(|a, b| (a.4.hp / a.4.max).total_cmp(&(b.4.hp / b.4.max)).then(a.6.cmp(&b.6)))
             .map(|(e, ..)| e);
         if let Some(e) = best {
             targets.push(e);
         }
     }
     let dt = time.delta_secs();
-    for (e, _, _, _, mut h, marked) in &mut buildings {
+    for (e, _, _, _, mut h, marked, _) in &mut buildings {
         let helpers = targets.iter().filter(|t| **t == e).count();
         if helpers > 0 {
             h.hp = (h.hp + PIONEER_REPAIR * helpers as f32 * dt).min(h.max);
