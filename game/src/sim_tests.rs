@@ -367,6 +367,42 @@ fn ai_builds_its_base() {
     );
 }
 
+/// Kampagne: Gesperrte Gebäude (Mission 1: keine Fabrik, keine Raketentürme) blockieren die
+/// Bauplanung der KI nicht; sie baut trotzdem ihren Außenposten mit zweiter Raffinerie
+#[test]
+fn ai_skips_locked_buildings() {
+    use crate::campaign::{Unlocks, MISSIONS};
+    let m = &MISSIONS[0];
+    assert!(!m.enemy_buildings.contains(&BuildingKind::Fabrik) && !m.enemy_buildings.contains(&BuildingKind::Raketenturm));
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [5000, 5000]]));
+    app.insert_resource(Unlocks {
+        units: [m.units.to_vec(), m.enemy_units.to_vec()],
+        buildings: [m.buildings.to_vec(), m.enemy_buildings.to_vec()],
+    });
+    app.add_message::<crate::construction::RebuildRequest>();
+    let tried = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = tried.clone();
+    let watch = move |mut reqs: MessageReader<PlaceRequest>| {
+        log.lock().unwrap().extend(reqs.read().filter(|r| r.team == ENEMY).map(|r| r.kind));
+    };
+    app.add_systems(Update, (enemy_ai, watch, enqueue_builds, place_buildings, construct).chain());
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_hq(&mut app, PLAYER, player_hq());
+    spawn_fields(&mut app);
+
+    for _ in 0..3200 {
+        app.update();
+    }
+
+    let tried = tried.lock().unwrap().clone();
+    assert!(tried.iter().all(|k| m.enemy_buildings.contains(k)), "versucht Gesperrtes: {tried:?}");
+    let world = app.world_mut();
+    let mut q = world.query::<(&Team, &Structure)>();
+    let refineries = q.iter(world).filter(|(t, s)| **t == ENEMY && s.0 == BuildingKind::Raffinerie).count();
+    assert_eq!(refineries, 2, "kein Außenposten, versucht: {tried:?}");
+}
+
 /// Ein zerstörtes HQ zählt sofort als verloren, das Modell stürzt danach ein
 /// und hinterlässt einen Trümmerhaufen
 #[test]

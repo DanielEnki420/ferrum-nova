@@ -282,6 +282,7 @@ pub fn enemy_ai(
     hqs: Query<(&Team, &Hq)>,
     nodes: Query<(Entity, &Transform, &ResourceNode)>,
     memory: Option<Res<crate::vaar::VaarMemory>>,
+    unlocks: Option<Res<crate::campaign::Unlocks>>,
 ) {
     if *outcome != Outcome::Running {
         return;
@@ -432,25 +433,27 @@ pub fn enemy_ai(
     let turret_near = |p: Vec3| my_buildings.iter().any(|o| o.building.is_some_and(|b| b.1 == Some(BuildingKind::Geschuetzturm)) && o.pos.distance(p) < 14.0);
 
     let front = ai.threat_dir.filter(|_| recent_threat).or(mem.and_then(|m| m.expected_front())).unwrap_or(to_player());
-    let goal: Option<(BuildingKind, Vec3)> = if refineries == 0 && now > 35.0 {
+    // Kampagne: Gesperrtes gar nicht erst planen, sonst blockiert es alles, was danach käme
+    let allowed = |k: BuildingKind| unlocks.as_ref().is_none_or(|u| u.building(ENEMY, k));
+    let goal: Option<(BuildingKind, Vec3)> = if refineries == 0 && now > 35.0 && allowed(BuildingKind::Raffinerie) {
         // zwischen HQ und dem nächsten Feld
         let field = node_pos.iter().min_by(|a, b| a.distance(enemy_hq()).total_cmp(&b.distance(enemy_hq()))).copied().unwrap_or(enemy_hq());
         Some((BuildingKind::Raffinerie, enemy_hq().lerp(field, 0.55)))
-    } else if count(BuildingKind::Geschuetzturm) < turrets_wanted {
+    } else if count(BuildingKind::Geschuetzturm) < turrets_wanted && allowed(BuildingKind::Geschuetzturm) {
         // zur Front oder zur zuletzt bedrohten Seite
         let side = Vec3::new(-front.z, 0.0, front.x);
         let n = count(BuildingKind::Geschuetzturm) as f32;
         let sign = if (n as usize).is_multiple_of(2) { 1.0 } else { -1.0 };
         Some((BuildingKind::Geschuetzturm, enemy_hq() + front * 13.0 + side * sign * (4.0 + n * 3.0)))
-    } else if count(BuildingKind::Fabrik) == 0 && (now > 200.0 || (now > 120.0 && wants_heavy)) {
+    } else if count(BuildingKind::Fabrik) == 0 && (now > 200.0 || (now > 120.0 && wants_heavy)) && allowed(BuildingKind::Fabrik) {
         Some((BuildingKind::Fabrik, enemy_hq() - to_player() * 2.0 + Vec3::new(to_player().z, 0.0, -to_player().x) * 11.0))
-    } else if count(BuildingKind::Raketenturm) < rockets_wanted {
+    } else if count(BuildingKind::Raketenturm) < rockets_wanted && allowed(BuildingKind::Raketenturm) {
         // hinter den Geschütztürmen, abwechselnd links und rechts
         let side = Vec3::new(-front.z, 0.0, front.x);
         let n = count(BuildingKind::Raketenturm) as f32;
         let sign = if (n as usize).is_multiple_of(2) { -1.0 } else { 1.0 };
         Some((BuildingKind::Raketenturm, enemy_hq() + front * 7.0 + side * sign * (7.0 + n * 2.0)))
-    } else if refineries < 2 && now > 240.0 && !recent_threat {
+    } else if refineries < 2 && now > 240.0 && !recent_threat && allowed(BuildingKind::Raffinerie) {
         expansion.map(|field| {
             let target = field + flat(enemy_hq() - field).normalize_or_zero() * 8.0;
             if find_spot(BuildingKind::Raffinerie, target, ENEMY, &site_list, &node_pos).is_some() {
@@ -471,7 +474,8 @@ pub fn enemy_ai(
         expansion_refinery
             .filter(|r| !turret_near(*r))
             .map(|r| (BuildingKind::Geschuetzturm, r + flat(player_hq() - r).normalize_or_zero() * 7.0))
-    };
+    }
+    .filter(|(k, _)| allowed(*k));
     let mut saving = false;
     if let Some((kind, target)) = goal
         && ai.build_cd <= 0.0
