@@ -703,3 +703,86 @@ fn nonsense_commands_neither_crash_nor_desync() {
         println!("Seed {seed:#x}: bis zu +{units} Einheiten, +{buildings} Gebäude");
     }
 }
+
+/// Kopflose Einzelspieler-Partie mit dem echten Simulationsplan: Kolonie (gegen VAAR oder Aliens)
+/// oder eine Kampagnen-Mission
+fn solo_app(aliens: bool, mission: u8) -> App {
+    use crate::frame::{Difficulty, MatchConfig};
+    let mut app = duel_app();
+    let colony = mission == 0;
+    let cfg = MatchConfig { difficulty: Difficulty::Normal, kolonie: colony, aliens, mission, ..default() };
+    app.insert_resource(SimRules { duel: false })
+        .insert_resource(cfg)
+        .init_resource::<crate::campaign::Unlocks>()
+        .insert_resource(crate::halkyon::Eclipse::default());
+    app.world_mut().run_system_once(crate::colony::setup_colony).unwrap();
+    if colony {
+        app.insert_resource(crate::research::Research::default());
+        // Finsternis und Wellen bald, damit auch die Alien-Angriffe drankommen
+        app.world_mut().resource_mut::<crate::halkyon::Eclipse>().clock = crate::halkyon::start_of(1) - 20.0;
+    } else {
+        app.world_mut().run_system_once(crate::campaign::setup_mission).unwrap();
+    }
+    {
+        let mut ai = app.world_mut().resource_mut::<AiState>();
+        ai.colony = colony;
+        ai.aliens = aliens;
+        ai.next_attack = 30.0;
+        ai.pace = Difficulty::Normal.pace();
+    }
+    // ohne VAAR (Aliens): kein gegnerisches HQ und keine gegnerische Startarmee
+    if aliens {
+        let mut q = app.world_mut().query::<(Entity, &Team)>();
+        let enemy: Vec<Entity> = q.iter(app.world()).filter(|r| *r.1 == ENEMY).map(|r| r.0).collect();
+        for e in enemy {
+            app.world_mut().despawn(e);
+        }
+    }
+    app
+}
+
+/// Einzelspiel unter Beschuss: unsinnige und gültige Befehle des Spielers, Forschung, Gegner-KI,
+/// Alien-Wellen, Kolonie und Kampagnen-Ziele laufen zusammen, ohne Absturz und ohne kaputte Zahlen
+#[test]
+fn solo_modes_survive_nonsense_commands() {
+    let modes: [(bool, u8); 6] = [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3), (false, 4)];
+    for (i, (aliens, mission)) in modes.into_iter().enumerate() {
+        let mut app = solo_app(aliens, mission);
+        let mut rng = Chaos(0xC0FFEE + i as u64);
+        let mut aliens_seen = 0;
+        for _ in 0..3000u32 {
+            let mut q = app.world_mut().query::<&NetId>();
+            let mut real: Vec<NetId> = q.iter(app.world()).copied().collect();
+            real.sort();
+            let cmds: Vec<(Team, Cmd)> = (0..rng.below(4)).map(|_| (PLAYER, rng.cmd(&real))).collect();
+            app.world_mut().resource_mut::<TickCmds>().0 = cmds;
+            if rng.below(50) == 0 {
+                let t = crate::research::Tech::ALL[rng.below(6)];
+                app.world_mut().resource_scope(|world, mut stock: Mut<Stock>| {
+                    if let Some(mut r) = world.get_resource_mut::<crate::research::Research>() {
+                        crate::research::start(&mut r, &mut stock, t);
+                    }
+                });
+            }
+            sim::run_tick(app.world_mut());
+            let mut q = app.world_mut().query::<&Unit>();
+            aliens_seen = aliens_seen.max(q.iter(app.world()).filter(|u| u.kind.is_alien()).count());
+            if *app.world().resource::<Outcome>() != Outcome::Running {
+                break;
+            }
+        }
+        if aliens {
+            assert!(aliens_seen > 0, "Modus {i}: keine Alien-Welle gekommen");
+        }
+        // keine NaN-Positionen oder -Lebenspunkte, kein übergelaufener Vorrat
+        let mut q = app.world_mut().query::<(&Transform, Option<&Health>)>();
+        for (t, h) in q.iter(app.world()) {
+            assert!(t.translation.is_finite(), "Modus {i}: Position {:?}", t.translation);
+            assert!(h.is_none_or(|h| h.hp.is_finite() && h.max.is_finite()), "Modus {i}: Lebenspunkte");
+        }
+        let stock = app.world().resource::<Stock>().0;
+        assert!(stock.iter().flatten().all(|v| *v < 1_000_000), "Modus {i}: Vorrat {stock:?}");
+        let mut units = app.world_mut().query::<&Unit>();
+        println!("Modus {i} (Aliens {aliens}, Mission {mission}): {} Einheiten, bis zu {aliens_seen} Aliens, Ausgang {:?}, Vorrat {stock:?}", units.iter(app.world()).count(), app.world().resource::<Outcome>());
+    }
+}
