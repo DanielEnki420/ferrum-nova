@@ -662,7 +662,9 @@ pub fn harvest(
                         commands.entity(ne).try_despawn();
                     }
                 }
-                h.state = HarvestState::Returning;
+                // nichts geladen (ein anderer Sammler hat das Feld geleert): gleich ein neues Feld
+                // suchen statt leer zur Abladestelle und zurück zu fahren
+                h.state = if h.cargo > 0 { HarvestState::Returning } else { HarvestState::Idle };
             }
             HarvestState::Returning => {
                 let Some((dp, dr)) = depot else { continue };

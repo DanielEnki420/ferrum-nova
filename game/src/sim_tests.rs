@@ -156,6 +156,37 @@ fn sammler_spread_over_fields() {
     assert_eq!((on(a), on(b)), (2, 2), "Sammler nicht verteilt");
 }
 
+/// Leert ein Sammler ein Feld, während ein zweiter dort noch abbaut, sucht der zweite gleich ein
+/// neues Feld, statt leer zur Abladestelle und zurück zu fahren
+#[test]
+fn sammler_without_cargo_does_not_drive_home_empty() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, harvest);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let spot = player_hq() + Vec3::new(20.0, 0.0, 0.0);
+    let last = app.world_mut().spawn((Transform::from_translation(terrain::on_ground(spot)), ResourceNode { kind: ResKind::Ferrit, amount: HARVEST_LOAD, max: 2000 })).id();
+    let next = spawn_node(&mut app, player_hq() + Vec3::new(0.0, 0.0, -20.0), ResKind::Ferrit);
+    let crew: Vec<Entity> = (0..2).map(|i| unit(&mut app, PLAYER, UnitKind::Sammler, spot + Vec3::new(i as f32 * 2.0, 0.0, 2.0), 1.0)).collect();
+    for e in &crew {
+        let mut h = app.world_mut().get_mut::<Harvester>(*e).unwrap();
+        h.node = Some(last);
+        h.auto = true;
+        h.state = HarvestState::Mining(HARVEST_TIME);
+    }
+    app.update();
+    let h = |app: &App, e: Entity| {
+        let h = app.world().get::<Harvester>(e).unwrap();
+        (h.cargo, h.state)
+    };
+    let (full, empty): (Vec<Entity>, Vec<Entity>) = crew.iter().partition(|e| h(&app, **e).0 > 0);
+    assert_eq!((full.len(), empty.len()), (1, 1), "genau einer bekommt den Rest");
+    assert!(app.world().get_entity(last).is_err(), "leeres Feld verschwindet");
+    assert!(!matches!(h(&app, empty[0]).1, HarvestState::Returning), "fährt leer zur Abladestelle");
+    app.update();
+    assert_eq!(node_of(&app, empty[0]), Some(next), "sucht kein neues Feld");
+}
+
 /// Bei gleich guten Feldern entscheidet die Lage, nicht die Reihenfolge, in der die Felder entstanden
 /// sind (im Duell auf beiden Rechnern verschieden)
 #[test]
