@@ -44,6 +44,11 @@ pub const REFUND: f32 = 0.5;
 /// unfertige behalten ihren geringeren Fortschritt
 pub const RELOCATE_PROGRESS: f32 = 0.5;
 
+/// Versetztes fertiges Gebäude: der neue Aufbau gibt keine Lebenspunkte dazu (Versetzen ist keine
+/// Reparatur). Fällt mit dem Ende des Aufbaus weg.
+#[derive(Component)]
+pub struct KeepsHp;
+
 /// Erstattung beim Abriss
 pub fn refund(kind: BuildingKind) -> [u32; 2] {
     kind.cost().map(|c| (c as f32 * REFUND) as u32)
@@ -643,6 +648,9 @@ pub fn rebuild(
                 // ein noch unfertiges Gebäude macht dort weiter, wo es war (Versetzen spart keine Bauzeit)
                 let progress = building.map_or(RELOCATE_PROGRESS, |c| c.progress.min(RELOCATE_PROGRESS));
                 commands.entity(e).insert((Construction { progress, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
+                if building.is_none() {
+                    commands.entity(e).insert(KeepsHp);
+                }
                 list.push(Site { pos: to, radius: kind.radius(), team: r.team, wall: kind.is_wall(), gate: kind == BuildingKind::Tor, reach: false });
                 fx.write(FxEvent::BuildDust { pos: terrain::on_ground(to), radius: kind.radius() });
             }
@@ -660,7 +668,7 @@ pub fn construct(
     mut commands: Commands,
     time: Res<Time>,
     mut rng: ResMut<Rng>,
-    mut q: Query<(Entity, &mut Construction, &mut Health, &Structure, &RisePivot, &Transform, &Team)>,
+    mut q: Query<(Entity, &mut Construction, &mut Health, &Structure, &RisePivot, &Transform, &Team, Has<KeepsHp>)>,
     mut pivots: Query<&mut Transform, (Without<Construction>, Without<Unit>)>,
     pioneers: Query<(&Transform, &Team, &Unit), (Without<Construction>, Without<Building>)>,
     mut fx: MessageWriter<FxEvent>,
@@ -668,7 +676,7 @@ pub fn construct(
 ) {
     let dt = time.delta_secs();
     let helpers: Vec<(Team, Vec3)> = pioneers.iter().filter(|(_, _, u)| u.kind == UnitKind::Pionier).map(|(t, team, _)| (*team, t.translation)).collect();
-    for (e, mut c, mut hp, s, rise, t, team) in &mut q {
+    for (e, mut c, mut hp, s, rise, t, team, keeps_hp) in &mut q {
         let mut fast = crate::research::boost(research.as_deref(), *team, crate::research::Tech::Fertigbau);
         // ein eigener Pionier daneben verdoppelt das Bautempo
         if near_pioneer(&helpers, *team, t.translation, s.0.radius()) {
@@ -676,7 +684,9 @@ pub fn construct(
         }
         let step = dt * crate::colony::rate(colony.as_deref(), *team) * fast / s.0.build_time();
         c.progress = (c.progress + step).min(1.0);
-        hp.hp = (hp.hp + hp.max * 0.9 * step).min(hp.max);
+        if !keeps_hp {
+            hp.hp = (hp.hp + hp.max * 0.9 * step).min(hp.max);
+        }
         let k = c.progress;
         let ease = 1.0 - (1.0 - k) * (1.0 - k);
         if let Ok(mut pt) = pivots.get_mut(rise.entity) {
@@ -691,7 +701,7 @@ pub fn construct(
             fx.write(FxEvent::Puff { pos: t.translation + off, dark: false });
         }
         if c.progress >= 1.0 {
-            commands.entity(e).remove::<Construction>();
+            commands.entity(e).remove::<(Construction, KeepsHp)>();
             fx.write(FxEvent::BuildDust { pos: t.translation, radius: s.0.radius() });
         }
     }

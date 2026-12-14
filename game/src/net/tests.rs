@@ -486,6 +486,26 @@ fn relocating_an_unfinished_building_does_not_skip_construction() {
     assert!(moved.2.is_some_and(|p| p < 0.1), "Baufortschritt nach dem Versetzen: {:?}", moved.2);
 }
 
+/// Versetzen ist keine Reparatur: ein beschädigtes Gebäude kommt mit seinen alten Lebenspunkten an
+#[test]
+fn relocating_does_not_heal() {
+    let mut app = duel_app();
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let (e, tower) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, pos);
+    let max = app.world().get::<Health>(e).unwrap().max;
+    app.world_mut().get_mut::<Health>(e).unwrap().hp = max * 0.1;
+    let to = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: tower, pos: to, rot: None })]);
+    // bis der Aufbau fertig ist
+    for _ in 0..2000 {
+        run(&mut app, vec![]);
+    }
+    let mut q = app.world_mut().query::<(&Transform, &Structure, &Health, Has<Construction>)>();
+    let (_, _, h, building) = q.iter(app.world()).find(|r| r.1.0 == BuildingKind::Geschuetzturm && flat(r.0.translation).distance(flat(to)) < 0.01).expect("versetzt");
+    assert!(!building, "Aufbau fertig");
+    assert!((h.hp / max - 0.1).abs() < 1e-3, "Lebenspunkte nach dem Versetzen: {:.0} %", h.hp / max * 100.0);
+}
+
 /// Zwei gleich beschädigte Gebäude neben einem Pionier: Welches er repariert, hängt nicht davon ab,
 /// in welcher Reihenfolge Bevy die Gebäude intern speichert (auf beiden Rechnern dasselbe)
 #[test]
