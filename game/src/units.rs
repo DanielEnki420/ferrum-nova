@@ -546,8 +546,18 @@ pub fn harvest(
             .filter(|(dt, _, _)| dt == team)
             .map(|(_, p, r)| (*p, *r))
             .min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me)).then(a.0.x.total_cmp(&b.0.x)).then(a.0.z.total_cmp(&b.0.z)));
-        // Flucht: beim Anfahren oder Abbauen bewaffnete Gegner in der Nähe → zur Abladestelle
-        if matches!(h.state, HarvestState::ToNode | HarvestState::Mining(_)) && danger(*team, me, HARVEST_FLEE) {
+        // Flucht: beim Abbauen bewaffnete Gegner in der Nähe → zur Abladestelle. Unterwegs nur, wenn
+        // das Ziel selbst umkämpft ist: wer von einer angegriffenen Basis zu einem sicheren Feld
+        // fährt, entkommt so, statt immer wieder zur Abladestelle zurückgeschickt zu werden
+        let target_hot = || {
+            h.node.and_then(|n| nodes.get(n).ok()).is_some_and(|(_, nt, _)| danger(*team, flat(nt.translation), HARVEST_DANGER))
+        };
+        let flee = match h.state {
+            HarvestState::Mining(_) => danger(*team, me, HARVEST_FLEE),
+            HarvestState::ToNode => danger(*team, me, HARVEST_FLEE) && target_hot(),
+            _ => false,
+        };
+        if flee {
             if let Some(n) = h.node.take()
                 && let Some(c) = crowd.get_mut(&(team.0, n))
             {

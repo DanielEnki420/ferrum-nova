@@ -260,6 +260,33 @@ fn sammler_flee_and_avoid_danger() {
     assert_eq!(node_of(&app, sammler), Some(near));
 }
 
+/// Wird die Basis selbst angegriffen, fährt ein Sammler zu einem sicheren Feld davon, statt immer
+/// wieder zur umkämpften Abladestelle zurück zu „fliehen“ und dort in der Schusslinie zu stehen
+#[test]
+fn sammler_leave_a_besieged_base_for_a_safe_field() {
+    let mut app = app();
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    app.add_systems(Update, harvest);
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let safe = spawn_node(&mut app, player_hq() + Vec3::new(0.0, 0.0, -35.0), ResKind::Ferrit);
+    let sammler = unit(&mut app, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(5.0, 0.0, 0.0), 1.0);
+    let raider = unit(&mut app, ENEMY, UnitKind::Panzer, player_hq() + Vec3::new(14.0, 0.0, 0.0), 1.0);
+    app.update();
+    assert_eq!(node_of(&app, sammler), Some(safe), "wählt das sichere Feld nicht");
+    for _ in 0..3 {
+        app.update();
+        let h = app.world().get::<Harvester>(sammler).unwrap();
+        assert_eq!((h.state, h.node), (HarvestState::ToNode, Some(safe)), "kehrt zur belagerten Basis um");
+    }
+    // ist dagegen das Ziel umkämpft, kehrt er unterwegs um
+    let field = pos_of(&app, safe);
+    app.world_mut().get_mut::<Transform>(raider).unwrap().translation = field + Vec3::new(6.0, 0.0, 0.0);
+    app.world_mut().get_mut::<Transform>(sammler).unwrap().translation = field + Vec3::new(-4.0, 0.0, 8.0);
+    app.update();
+    let h = app.world().get::<Harvester>(sammler).unwrap();
+    assert_eq!((h.state, h.node), (HarvestState::Idle, None), "fährt ins Gefecht");
+}
+
 /// Eine Raffinerie im Bau nimmt noch nichts an: dann geht es zum HQ
 #[test]
 fn unfinished_refinery_is_ignored() {
