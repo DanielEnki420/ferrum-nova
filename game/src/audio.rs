@@ -196,6 +196,10 @@ pub(crate) fn storage_set(_key: &str, _value: &str) {
 #[derive(Resource, Default)]
 pub struct Sounds {
     banks: [Vec<Handle<AudioSource>>; 3],
+    music: [Option<Handle<AudioSource>>; 3],
+    /// Schon wiederholte Ladeversuche je Zeitalter und wann der nächste fällig ist (Sekunden Echtzeit)
+    retries: [u32; 3],
+    next_try: [f32; 3],
 }
 
 fn era_slot(era: Era) -> usize {
@@ -223,11 +227,44 @@ pub fn load_era_audio(mut commands: Commands, assets: Res<AssetServer>, prefs: R
     }
     let dir = ["", "y2000/", "retro/"][slot];
     sounds.banks[slot] = Sfx::ALL.iter().map(|s| assets.load(format!("sounds/{dir}{}.ogg", s.file()))).collect();
+    let music = assets.load(format!("sounds/{dir}music.ogg"));
+    sounds.music[slot] = Some(music.clone());
     commands.spawn((
-        AudioPlayer::new(assets.load(format!("sounds/{dir}music.ogg"))),
+        AudioPlayer::new(music),
         PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(MUSIC_VOLUME), paused: !prefs.music, ..default() },
         MusicTrack(*era),
     ));
+}
+
+/// Fehlgeschlagene Klänge und Musik neu anfordern wie die Geländetexturen: Ein Aussetzer im Netz
+/// soll nicht für das ganze Spiel einen Klang kosten. Die Musik startet, sobald sie da ist.
+pub fn retry_audio(server: Res<AssetServer>, time: Res<Time<Real>>, mut sounds: ResMut<Sounds>) {
+    use crate::splat::{retry_step, Retry, MAX_RETRIES};
+    let now = time.elapsed_secs();
+    for slot in 0..3 {
+        let Sounds { banks, music, retries, next_try } = &mut *sounds;
+        let failed: Vec<_> = banks[slot].iter().chain(music[slot].iter()).filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).collect();
+        if failed.is_empty() {
+            continue;
+        }
+        match retry_step(retries[slot], next_try[slot], now) {
+            Retry::Wait => {}
+            Retry::Now => {
+                retries[slot] += 1;
+                next_try[slot] = now + 1.5 * retries[slot] as f32;
+                warn!("Klänge: {} Datei(en) nicht geladen, Versuch {} von {MAX_RETRIES}", failed.len(), retries[slot]);
+                for path in failed {
+                    server.reload(path);
+                }
+            }
+            Retry::GiveUp => {
+                if retries[slot] == MAX_RETRIES {
+                    retries[slot] += 1;
+                    warn!("Klänge: {} Datei(en) fehlen, das Spiel läuft ohne sie", failed.len());
+                }
+            }
+        }
+    }
 }
 
 /// Effekt-Ereignisse in Geräusche übersetzen
@@ -415,5 +452,51 @@ mod tests {
         app.update();
         assert_eq!(loaded(&app), [true, false, true], "1996 erst nach dem Zeitsprung");
         assert_eq!(tracks(&mut app), 2, "jede Musik nur einmal");
+    }
+
+    /// Fehlen die Klänge beim ersten Versuch (Netzaussetzer), werden sie neu angefordert und sind danach da
+    #[test]
+    fn failed_sounds_are_requested_again() {
+        let dir = std::env::temp_dir().join(format!("ferrum-sounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sounds")).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() },
+            bevy::audio::AudioPlugin::default(),
+        ))
+        .insert_resource(SoundPrefs { sfx: true, music: false })
+        .insert_resource(Era::Now)
+        .init_resource::<Sounds>()
+        .add_systems(Update, (load_era_audio, retry_audio).chain());
+        let server = app.world().resource::<AssetServer>().clone();
+        let state = |app: &App| {
+            let s = app.world().resource::<Sounds>();
+            let all: Vec<_> = s.banks[0].iter().chain(s.music[0].iter()).collect();
+            (all.iter().filter(|h| server.load_state(**h).is_failed()).count(), all.iter().filter(|h| server.load_state(**h).is_loaded()).count(), all.len())
+        };
+        let settle = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+            for _ in 0..2000 {
+                app.update();
+                if done(app) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            false
+        };
+        assert!(settle(&mut app, &|a| state(a).0 > 0), "ohne Dateien schlägt das Laden fehl");
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sounds");
+        for f in Sfx::ALL.iter().map(|s| format!("{}.ogg", s.file())).chain(["music.ogg".to_string()]) {
+            std::fs::copy(format!("{src}/{f}"), dir.join("sounds").join(&f)).unwrap();
+        }
+        let ok = settle(&mut app, &|a| {
+            let (_, loaded, all) = state(a);
+            loaded == all
+        });
+        let (failed, loaded, all) = state(&app);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ok, "nach dem Neuladen sind alle Klänge da: {loaded} von {all} geladen, {failed} fehlgeschlagen");
     }
 }

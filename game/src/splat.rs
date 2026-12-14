@@ -57,10 +57,10 @@ pub struct PendingTerrain {
 
 /// So oft wird ein fehlgeschlagenes Bild neu angefordert, bevor das Ersatzgelände kommt:
 /// Ein einzelner Aussetzer im Netz soll nicht die ganze Bodentextur kosten.
-const MAX_RETRIES: u32 = 3;
+pub const MAX_RETRIES: u32 = 3;
 
 #[derive(Debug, PartialEq)]
-enum Retry {
+pub enum Retry {
     /// Kurz warten, damit der Server nicht im Takt der Bilder bestürmt wird
     Wait,
     /// Fehlgeschlagene Bilder jetzt neu anfordern
@@ -69,7 +69,7 @@ enum Retry {
     GiveUp,
 }
 
-fn retry_step(retries: u32, next_try: f32, now: f32) -> Retry {
+pub fn retry_step(retries: u32, next_try: f32, now: f32) -> Retry {
     if now < next_try {
         Retry::Wait
     } else if retries < MAX_RETRIES {

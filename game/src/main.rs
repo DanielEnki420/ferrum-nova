@@ -165,7 +165,7 @@ fn main() {
                 campaign::enforce_unlocks,
                 frame::hide_loading,
                 (fog::update_fog, fog::hide_enemies).chain(),
-                (audio::load_era_audio, audio::fx_sounds, audio::game_sounds, audio::play_sounds, audio::apply_prefs).chain(),
+                (audio::load_era_audio, audio::retry_audio, audio::fx_sounds, audio::game_sounds, audio::play_sounds, audio::apply_prefs).chain(),
                 hud::update_hud,
                 hud::update_selection_panel,
                 hud::selection_cards,
