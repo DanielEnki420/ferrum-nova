@@ -1063,8 +1063,10 @@ pub fn update_frame(
             *v = want;
         }
     };
+    // Bei offener Kampagnenauswahl ist das Hauptmenü weg: sonst lösten Klicks dessen Knöpfe
+    // unter dem Overlay aus (cursor_over prüft nur die Fläche, nicht was darüber liegt)
     for mut v in &mut panels.p0() {
-        set(&mut v, *phase == Phase::Menu && !duel);
+        set(&mut v, *phase == Phase::Menu && !duel && !campaign.0);
     }
     for mut v in &mut panels.p1() {
         set(&mut v, *phase == Phase::Paused && !ended);

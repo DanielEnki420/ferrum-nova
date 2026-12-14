@@ -160,7 +160,7 @@ fn main() {
                 hud::build_buttons.run_if(frame::playing),
                 frame::pause_keys.before(construction::placement_input),
                 (frame::frame_buttons, frame::update_frame, frame::duel_flow),
-                (save::save_game.after(frame::frame_buttons), research::research_panel),
+                (save::save_game.after(frame::frame_buttons), research::research_panel.before(input::camera_control)),
                 frame::menu_camera,
                 campaign::enforce_unlocks,
                 frame::hide_loading,
