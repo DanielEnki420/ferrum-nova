@@ -45,7 +45,7 @@ pub struct TickCmds(pub Vec<(Team, Cmd)>);
 // ------------------------------------------------------------------ Kodierung
 
 /// In der Reihenfolge von `idx()` (Deklaration), nicht wie `UnitKind::ALL` (Menü)
-const UNIT_KINDS: [UnitKind; 7] = [
+pub(super) const UNIT_KINDS: [UnitKind; 7] = [
     UnitKind::Sammler,
     UnitKind::Panzer,
     UnitKind::Werfer,
@@ -54,7 +54,7 @@ const UNIT_KINDS: [UnitKind; 7] = [
     UnitKind::Haubitze,
     UnitKind::Pionier,
 ];
-const BUILDING_KINDS: [BuildingKind; 13] = [
+pub(super) const BUILDING_KINDS: [BuildingKind; 13] = [
     BuildingKind::Geschuetzturm,
     BuildingKind::Raffinerie,
     BuildingKind::Fabrik,

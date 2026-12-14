@@ -498,3 +498,138 @@ fn connected_walls_follow_the_line_around_corners() {
     assert_eq!(found, (0..line).collect::<Vec<_>>());
     assert_eq!(connected_walls(line, &pieces), vec![line]);
 }
+
+/// Kleiner Zufallsgenerator nur für die Chaos-Tests (unabhängig von der Simulation)
+struct Chaos(u64);
+
+impl Chaos {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn f32(&mut self) -> f32 {
+        match self.below(12) {
+            0 => f32::NAN,
+            1 => f32::INFINITY,
+            2 => f32::NEG_INFINITY,
+            3 => 1e30,
+            4 => -0.0,
+            _ => (self.below(4000) as f32 - 2000.0) * 0.1,
+        }
+    }
+    fn vec3(&mut self) -> Vec3 {
+        if self.below(2) == 0 {
+            // nahe einer Basis, damit auch gültige Bauplätze dabei sind
+            let base = if self.below(2) == 0 { player_hq() } else { enemy_hq() };
+            base + Vec3::new(self.below(50) as f32 - 25.0, 0.0, self.below(50) as f32 - 25.0)
+        } else {
+            Vec3::new(self.f32(), self.f32(), self.f32())
+        }
+    }
+    fn rot(&mut self) -> Option<Quat> {
+        match self.below(4) {
+            0 => None,
+            1 => Some(Quat::from_array([0.0; 4])),
+            2 => Some(Quat::from_array([self.f32(), self.f32(), self.f32(), self.f32()])),
+            _ => Some(Quat::from_rotation_y(self.below(628) as f32 * 0.01)),
+        }
+    }
+    /// Meist eine echte NetId (eigene, fremde, Gebäude, Rohstoffe), manchmal eine erfundene
+    fn id(&mut self, real: &[NetId]) -> NetId {
+        if real.is_empty() || self.below(6) == 0 { NetId(self.next() as u32) } else { real[self.below(real.len())] }
+    }
+    fn ids(&mut self, real: &[NetId]) -> Vec<NetId> {
+        (0..self.below(9)).map(|_| self.id(real)).collect()
+    }
+    fn cmd(&mut self, real: &[NetId]) -> Cmd {
+        let kinds = [MoveKind::Move, MoveKind::AttackMove, MoveKind::Patrol];
+        match self.below(13) {
+            0 | 1 => Cmd::Move {
+                units: self.ids(real),
+                target: self.vec3(),
+                line: if self.below(3) == 0 { Some((self.vec3(), self.vec3())) } else { None },
+                kind: kinds[self.below(3)],
+                queue: self.below(2) == 0,
+            },
+            2 => Cmd::Attack { units: self.ids(real), target: self.id(real) },
+            3 => Cmd::Harvest { units: self.ids(real), node: self.id(real) },
+            4 => Cmd::Stop { units: self.ids(real) },
+            5 => Cmd::Hold { units: self.ids(real) },
+            6 => Cmd::Rally { hq: self.id(real), pos: self.vec3(), node: if self.below(2) == 0 { Some(self.id(real)) } else { None } },
+            7 | 8 => Cmd::Produce { kind: cmd::UNIT_KINDS[self.below(cmd::UNIT_KINDS.len())] },
+            9 | 10 => Cmd::Place { kind: cmd::BUILDING_KINDS[self.below(cmd::BUILDING_KINDS.len())], pos: self.vec3(), rot: self.rot() },
+            11 => Cmd::Demolish { building: self.id(real) },
+            _ => Cmd::Relocate { building: self.id(real), pos: self.vec3(), rot: self.rot() },
+        }
+    }
+}
+
+
+/// Zufällige Bytes vom anderen Rechner: werden abgelehnt oder gelesen, aber nie zum Absturz
+#[test]
+fn random_bytes_never_crash_the_decoder() {
+    let mut rng = Chaos(0x9E37_79B9_7F4A_7C15);
+    let valid = cmd::encode(&(0..40).map(|_| rng.cmd(&[NetId(1), NetId(2)])).collect::<Vec<_>>());
+    for _ in 0..20_000 {
+        let mut data: Vec<u8> = if rng.below(2) == 0 {
+            (0..rng.below(64)).map(|_| rng.next() as u8).collect()
+        } else {
+            // gültige Daten mit einzelnen kaputten Bytes und abgeschnitten
+            let mut d = valid.clone();
+            for _ in 0..1 + rng.below(4) {
+                let i = rng.below(d.len());
+                d[i] = rng.next() as u8;
+            }
+            d.truncate(rng.below(d.len() + 1));
+            d
+        };
+        data.shrink_to_fit();
+        let _ = cmd::decode(&data);
+    }
+}
+
+/// Unsinnige Befehle beider Seiten (fremde und erfundene Ziele, NaN, unendliche Punkte, kaputte
+/// Drehungen) bringen die Partie nicht zum Absturz, und beide Rechner bleiben gleich
+#[test]
+fn nonsense_commands_neither_crash_nor_desync() {
+    let play = |seed: u64| -> (u64, usize, usize) {
+        let mut app = duel_app();
+        let mut rng = Chaos(seed);
+        let count = |app: &mut App| {
+            let mut u = app.world_mut().query::<&Unit>();
+            let mut b = app.world_mut().query::<&Structure>();
+            (u.iter(app.world()).count(), b.iter(app.world()).count())
+        };
+        let (units0, buildings0) = count(&mut app);
+        let (mut units_max, mut buildings_max) = (units0, buildings0);
+        for _ in 0..1500u32 {
+            let mut q = app.world_mut().query::<&NetId>();
+            let mut real: Vec<NetId> = q.iter(app.world()).copied().collect();
+            real.sort();
+            let mut cmds = Vec::new();
+            for team in [PLAYER, ENEMY] {
+                for _ in 0..rng.below(4) {
+                    cmds.push((team, rng.cmd(&real)));
+                }
+            }
+            app.world_mut().resource_mut::<TickCmds>().0 = cmds;
+            sim::run_tick(app.world_mut());
+            let (u, b) = count(&mut app);
+            units_max = units_max.max(u);
+            buildings_max = buildings_max.max(b);
+        }
+        (sim::state_hash(app.world_mut()), units_max - units0, buildings_max - buildings0)
+    };
+    for seed in [1, 0xDEAD_BEEF, 0x1234_5678_9ABC] {
+        let (hash, units, buildings) = play(seed);
+        assert_eq!(hash, play(seed).0, "Seed {seed:#x}: Simulationen laufen auseinander");
+        // die Befehle wirken auch: es wird gebaut, produziert, gekämpft
+        assert!(units > 0 && buildings > 0, "Seed {seed:#x}: Befehle ohne Wirkung (+{units} Einheiten, +{buildings} Gebäude)");
+        println!("Seed {seed:#x}: bis zu +{units} Einheiten, +{buildings} Gebäude");
+    }
+}
