@@ -377,6 +377,12 @@ pub fn update_hud(
         format!("Links: auswählen | Doppelklick: gleicher Typ | F: alle Kampfeinheiten | 1-9: Gruppe abrufen | {mode_hint}")
     } else if counts[UnitKind::Pionier.idx()] > 0 && counts.iter().sum::<i32>() == counts[UnitKind::Pionier.idx()] {
         "Pionier: im grünen Kreis um ihn darf gebaut werden | Baustellen daneben wachsen doppelt so schnell\nRepariert eigene Gebäude in der Nähe (hinfahren: Rechtsklick aufs Gebäude) | unbewaffnet".to_string()
+    } else if counts[UnitKind::Sammler.idx()] > 0 && counts.iter().sum::<i32>() == counts[UnitKind::Sammler.idx()] {
+        // unbewaffnet: Angriffs-, Patrouillen- und Haltebefehle passen nicht
+        let click = if mode.left_commands { "Klick" } else { "Rechtsklick" };
+        format!(
+            "Sammler: {click} auf ein Feld: dort abbauen | {click} ins Gelände: hinfahren, danach suchen sie selbst ein Feld\nBringen die Ladung zur nächsten Abladestelle (HQ, Raffinerie) | weichen Angreifern aus | unbewaffnet"
+        )
     } else if mode.left_commands {
         "Klick: bewegen/angreifen | Rechtsklick: Auswahl aufheben | Shift: anhängen | Strg: Angriffsmarsch\nAlt: Patrouille | R: Stopp | T: Stellung halten | Strg+1-9: Gruppe speichern | L: Zweitasten".to_string()
     } else {
