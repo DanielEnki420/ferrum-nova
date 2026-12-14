@@ -423,12 +423,26 @@ pub fn scale_ui(
     {
         n.width = px(width);
     }
-    // die Leiste und die obere Zeile müssen ganz hineinpassen
-    let need = (width + 40.0).max(1250.0);
-    let s = (win.width() / need).clamp(0.45, 1.0);
+    let s = ui_scale_for(win.width(), win.height(), width);
     if (ui_scale.0 - s).abs() > 0.01 {
         ui_scale.0 = s;
     }
+}
+
+/// Höchste Höhe des Forschungsfensters (research.rs, sechs Zeilen, eine davon dreizeilig), im
+/// Browser gemessen
+pub const RESEARCH_PANEL_H: f32 = 262.0;
+
+/// Höhe, die die Oberfläche braucht: rechts stehen untereinander obere Leiste, Forschungsfenster
+/// (60 px darunter), etwas Luft, Minikarte und untere Leiste
+pub const MIN_UI_HEIGHT: f32 =
+    TOP_BAR_H + 60.0 + RESEARCH_PANEL_H + 8.0 + crate::minimap::MINIMAP_SIZE + crate::minimap::MINIMAP_MARGIN + BOTTOM_PANEL_H;
+
+/// Verkleinerung der Oberfläche: die Bauleiste und die obere Zeile müssen in die Breite passen,
+/// die rechte Spalte in die Höhe (flache Fenster, z. B. ein 1366×768-Laptop mit Browserleisten)
+pub fn ui_scale_for(win_w: f32, win_h: f32, bar_w: f32) -> f32 {
+    let need = (bar_w + 40.0).max(1250.0);
+    (win_w / need).min(win_h / MIN_UI_HEIGHT).clamp(0.45, 1.0)
 }
 
 /// Leistungsanzeige (F3 schaltet sie ein und aus)
@@ -578,5 +592,30 @@ pub fn selection_cards(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::minimap::{MINIMAP_MARGIN, MINIMAP_SIZE};
+
+    /// Unterkante des Forschungsfensters und Oberkante der Minikarte, in Bildschirmpixeln
+    fn right_column(win_h: f32, s: f32) -> (f32, f32) {
+        let research_bottom = (TOP_BAR_H + 60.0 + RESEARCH_PANEL_H) * s;
+        let minimap_top = win_h - (BOTTOM_PANEL_H + MINIMAP_MARGIN + MINIMAP_SIZE) * s;
+        (research_bottom, minimap_top)
+    }
+
+    #[test]
+    fn research_panel_stays_above_the_minimap() {
+        let bar = 10.0 * (BTN_W + BTN_GAP) - BTN_GAP + 24.0;
+        for (w, h) in [(1366.0, 620.0), (1280.0, 560.0), (1920.0, 600.0), (1512.0, 738.0), (1024.0, 600.0), (2560.0, 1300.0)] {
+            let s = ui_scale_for(w, h, bar);
+            let (bottom, top) = right_column(h, s);
+            assert!(bottom <= top, "{w}×{h}: Forschung bis {bottom:.0}, Minikarte ab {top:.0} (Maßstab {s:.2})");
+        }
+        // große Fenster bleiben unverkleinert
+        assert_eq!(ui_scale_for(1920.0, 1080.0, bar), 1.0);
     }
 }
