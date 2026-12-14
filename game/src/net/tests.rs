@@ -443,6 +443,38 @@ fn demolish_refunds_half_once() {
     assert!(q.iter(app.world()).any(|t| *t == PLAYER));
 }
 
+/// Abgebrochene Baustelle: alles zurück. Ein versetztes Gebäude war schon fertig und
+/// gibt beim Abbruch des Wiederaufbaus nur die Hälfte (sonst wäre Versetzen + Abbrechen ein
+/// voller Rückkauf).
+#[test]
+fn cancelled_sites_refund_in_full() {
+    let mut app = duel_app();
+    let kind = BuildingKind::Geschuetzturm;
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let before = app.world().resource::<Stock>().0;
+    run(&mut app, vec![(PLAYER, Cmd::Place { kind, pos, rot: None })]);
+    run(&mut app, vec![]);
+    let mut q = app.world_mut().query_filtered::<(&NetId, &Structure), With<Construction>>();
+    let site = *q.iter(app.world()).find(|r| r.1.0 == kind).expect("Baustelle").0;
+    assert_ne!(app.world().resource::<Stock>().0, before, "Bau kostet");
+    run(&mut app, vec![(PLAYER, Cmd::Demolish { building: site })]);
+    assert!(structures_of(&mut app, kind).is_empty());
+    assert_eq!(app.world().resource::<Stock>().0, before, "abgebrochene Baustelle: volle Erstattung");
+
+    // fertig gebaut, versetzt, Wiederaufbau abgebrochen: nur die Hälfte
+    let (_, tower) = build_here(&mut app, PLAYER, kind, pos);
+    let to = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    run(&mut app, vec![(PLAYER, Cmd::Relocate { building: tower, pos: to, rot: None })]);
+    run(&mut app, vec![]);
+    let mut q = app.world_mut().query_filtered::<(&NetId, &Structure), With<Construction>>();
+    let moved = *q.iter(app.world()).find(|r| r.1.0 == kind).expect("versetzt").0;
+    let before = app.world().resource::<Stock>().0;
+    run(&mut app, vec![(PLAYER, Cmd::Demolish { building: moved })]);
+    let after = app.world().resource::<Stock>().0;
+    let back = crate::construction::refund(kind);
+    assert_eq!([after[0][0] - before[0][0], after[0][1] - before[0][1]], back, "versetztes Gebäude: halbe Erstattung");
+}
+
 /// Versetzen: kostenlos, das Gebäude baut sich am neuen Platz ab halber Bauzeit auf;
 /// auf einen belegten Platz oder von fremder Hand geht es nicht
 #[test]

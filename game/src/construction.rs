@@ -54,6 +54,12 @@ pub fn refund(kind: BuildingKind) -> [u32; 2] {
     kind.cost().map(|c| (c as f32 * REFUND) as u32)
 }
 
+/// Erstattung für ein Gebäude oder eine Baustelle: eine nie fertig gewordene Baustelle gibt alles
+/// zurück. Ein versetztes Gebäude (`KeepsHp`) war schon fertig und gibt nur die Hälfte.
+pub fn refund_for(kind: BuildingKind, site: bool, relocated: bool) -> [u32; 2] {
+    if site && !relocated { kind.cost() } else { refund(kind) }
+}
+
 /// Baumodus des Spielers
 #[derive(Resource, Default)]
 pub struct Placing {
@@ -623,7 +629,7 @@ pub fn rebuild(
         let list = site_list.get_or_insert_with(|| collect_sites(&sites, &pioneers));
         match r.to {
             None => {
-                let back = refund(kind);
+                let back = refund_for(kind, building.is_some(), keeps_hp);
                 for (i, v) in back.iter().enumerate() {
                     stock.0[team.0 as usize][i] += v;
                 }

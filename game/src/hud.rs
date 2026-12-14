@@ -309,7 +309,7 @@ pub fn update_hud(
     units: Query<(&Team, &Unit, Has<Selected>)>,
     structures: Query<(&Team, &Structure), Without<Construction>>,
     selected_hq: Query<&Team, (With<Hq>, With<Selected>)>,
-    selected_building: Query<(&Team, &Structure), (With<Selected>, Without<Hq>, Without<Unit>)>,
+    selected_building: Query<(&Team, &Structure, Has<Construction>, Has<crate::construction::KeepsHp>), (With<Selected>, Without<Hq>, Without<Unit>)>,
     placing: Res<Placing>,
     alerts: Res<crate::orders::Alerts>,
     mode: Res<crate::input::ClickMode>,
@@ -354,7 +354,9 @@ pub fn update_hud(
             counts[u.kind.idx()] += 1;
         }
     }
-    let own_buildings: Vec<BuildingKind> = selected_building.iter().filter(|(t, _)| **t == crate::net::me()).map(|(_, s)| s.0).collect();
+    // (Art, Baustelle, versetzt)
+    let own_buildings: Vec<(BuildingKind, bool, bool)> =
+        selected_building.iter().filter(|r| *r.0 == crate::net::me()).map(|(_, s, site, moved)| (s.0, site, moved)).collect();
     let sel_text = if let (Some(k), Some(_)) = (placing.kind, placing.moving) {
         format!("{} versetzen: Linksklick an der neuen Stelle (baut sich in halber Zeit neu auf) | Rechtsklick/Esc: abbrechen", k.name())
     } else if placing.kind == Some(BuildingKind::Mauer) {
@@ -371,13 +373,21 @@ pub fn update_hud(
     } else if counts.iter().sum::<i32>() == 0 && selected_hq.iter().any(|t| *t == crate::net::me()) {
         "Hauptquartier: Rechtsklick setzt den Sammelpunkt (auf einem Feld: Sammler bauen dort ab)".to_string()
     } else if !own_buildings.is_empty() && counts.iter().sum::<i32>() == 0 {
-        let back = own_buildings.iter().map(|k| crate::construction::refund(*k)).fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]);
+        let back = own_buildings
+            .iter()
+            .map(|(k, site, moved)| crate::construction::refund_for(*k, *site, *moved))
+            .fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]);
+        let all_sites = own_buildings.iter().all(|b| b.1);
         match own_buildings[..] {
-            [k] => {
+            [(k, site, _)] => {
                 let wall = if k == BuildingKind::Mauer { " | Doppelklick: ganze Mauer" } else { "" };
-                format!("{}: Entf abreißen (+{} F / {} P zurück) | O versetzen | Shift+Klick: weitere dazu{wall}", k.name(), back[0], back[1])
+                let (what, verb) = if site { (" (Baustelle)", "abbrechen") } else { ("", "abreißen") };
+                format!("{}{what}: Entf {verb} (+{} F / {} P zurück) | O versetzen | Shift+Klick: weitere dazu{wall}", k.name(), back[0], back[1])
             }
-            _ => format!("{} Gebäude: Entf alle abreißen (+{} F / {} P zurück) | Shift+Klick: weitere dazu", own_buildings.len(), back[0], back[1]),
+            _ => {
+                let (what, verb) = if all_sites { ("Baustellen", "abbrechen") } else { ("Gebäude", "abreißen") };
+                format!("{} {what}: Entf alle {verb} (+{} F / {} P zurück) | Shift+Klick: weitere dazu", own_buildings.len(), back[0], back[1])
+            }
         }
     } else if counts.iter().sum::<i32>() == 0 {
         let mode_hint = if mode.left_commands { "L: Zweitasten-Steuerung" } else { "L: Einknopf-Steuerung" };
