@@ -541,20 +541,7 @@ pub fn apply_load(
         let ground = crate::terrain::on_ground(u.pos);
         let mut ec = commands.entity(e);
         ec.insert((Transform::from_translation(ground).with_rotation(Quat::from_rotation_y(u.yaw)), Heading(u.yaw)));
-        let max = match u.kind {
-            UnitKind::Sammler => 160.0,
-            UnitKind::Pionier => 200.0,
-            UnitKind::Panzer => 220.0,
-            UnitKind::Werfer => 140.0,
-            UnitKind::Spaeher => 110.0,
-            UnitKind::Bollwerk => 520.0,
-            UnitKind::Haubitze => 150.0,
-            UnitKind::Schwaermer => 75.0,
-            UnitKind::Graber => 260.0,
-            UnitKind::Speier => 120.0,
-            UnitKind::Koloss => 950.0,
-        };
-        ec.insert(Health { hp: u.hp, max });
+        ec.insert(Health { hp: u.hp, max: max_hp(u.kind) });
         if u.kind == UnitKind::Sammler {
             let kind = if u.plasma { ResKind::Plasma } else { ResKind::Ferrit };
             // mit Ladung fährt der Sammler erst zum Lager, sonst sucht er sich ein Feld
@@ -589,6 +576,23 @@ pub fn apply_load(
     eclipse.shade = halkyon::shade_at(d.clock);
     if let Some(mut r) = research {
         *r = Research { done: d.research_done.clone(), current: d.research_current };
+    }
+}
+
+/// Volle Lebenspunkte je Einheit (wie in `world::spawn_unit`; ein Test hält beide gleich)
+fn max_hp(kind: UnitKind) -> f32 {
+    match kind {
+        UnitKind::Sammler => 160.0,
+        UnitKind::Pionier => 200.0,
+        UnitKind::Panzer => 220.0,
+        UnitKind::Werfer => 140.0,
+        UnitKind::Spaeher => 110.0,
+        UnitKind::Bollwerk => 520.0,
+        UnitKind::Haubitze => 150.0,
+        UnitKind::Schwaermer => 75.0,
+        UnitKind::Graber => 260.0,
+        UnitKind::Speier => 120.0,
+        UnitKind::Koloss => 950.0,
     }
 }
 
@@ -839,6 +843,116 @@ mod tests {
             "Wellentest darf die echten Spielstände nicht anfassen"
         );
         delete();
+    }
+
+    /// Zustand der Welt wie beim Speichern festhalten
+    fn grab(world: &mut World) -> SaveData {
+        use bevy::ecs::system::RunSystemOnce;
+        #[allow(clippy::too_many_arguments)]
+        fn sys(cfg: Res<MatchConfig>, e: Res<Eclipse>, s: Res<Stock>, st: Res<Stats>, c: Res<Colony>, ai: Res<AiState>, q: SaveQueries, r: Option<Res<Research>>) -> SaveData {
+            snapshot(&cfg, &e, &s, &st, &c, &ai, &q, r.as_deref())
+        }
+        world.run_system_once(sys).unwrap()
+    }
+
+    /// Leere Kolonie-Welt mit Rohstofffeldern
+    fn colony_world() -> App {
+        let mut app = App::new();
+        let (mut meshes, mut mats) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default());
+        app.insert_resource(ModelKit::new(&mut meshes, &mut mats))
+            .insert_resource(MatchConfig { kolonie: true, aliens: true, difficulty: Difficulty::Schwer, ..default() })
+            .insert_resource(Eclipse::default())
+            .insert_resource(Stock([[0, 0], [0, 0]]))
+            .insert_resource(Stats::default())
+            .insert_resource(Colony::new(true))
+            .insert_resource(AiState { colony: true, aliens: true, ..default() })
+            .insert_resource(Research::default());
+        for (pos, kind, amount) in crate::terrain::fields() {
+            app.world_mut().spawn((Transform::from_translation(crate::terrain::on_ground(pos)), ResourceNode { kind, amount, max: amount }));
+        }
+        app
+    }
+
+    /// Eine Partie mit allem, was es gibt, speichern, in eine leere Welt laden und wieder
+    /// speichern: Es kommt dasselbe heraus
+    #[test]
+    fn saved_colony_loads_back_identically() {
+        let mut a = colony_world();
+        a.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            let hq = crate::world::spawn_hq(&mut c, &kit, PLAYER, crate::components::player_hq());
+            c.entity(hq).insert((Health { hp: 2100.0, max: 3000.0 }, Hq { queue: vec![UnitKind::Pionier, UnitKind::Sammler], progress: 4.5 }));
+            for (i, k) in BUILDINGS.iter().enumerate() {
+                let pos = Vec3::new(-30.0 + (i % 5) as f32 * 9.0, 0.0, 20.0 + (i / 5) as f32 * 9.0);
+                let e = if i % 3 == 0 {
+                    let e = spawn_structure(&mut c, &kit, PLAYER, *k, pos, Some(Quat::from_rotation_y(0.5)));
+                    c.entity(e).insert(Construction { progress: 0.4, dust: 0.0 });
+                    e
+                } else {
+                    spawn_finished_structure(&mut c, &kit, PLAYER, *k, pos, Some(Quat::from_rotation_y(0.5)))
+                };
+                c.entity(e).insert(Health { hp: k.hp() * 0.6, max: k.hp() });
+            }
+            for (i, k) in UnitKind::SAVED.iter().filter(|k| !k.is_alien()).enumerate() {
+                let e = crate::world::spawn_unit(&mut c, &kit, PLAYER, *k, Vec3::new(-10.0 + i as f32 * 3.0, 0.0, 40.0));
+                c.entity(e).insert(Health { hp: 50.0 + i as f32, max: 999.0 });
+                if *k == UnitKind::Sammler {
+                    c.entity(e).insert(Harvester { state: HarvestState::Returning, node: None, cargo: 15, cargo_kind: ResKind::Plasma, auto: true });
+                }
+            }
+            crate::aliens::spawn_nest(&mut c, &kit, Vec3::new(40.0, 0.0, -40.0), 1.75, 700.0);
+        });
+        a.world_mut().flush();
+        {
+            let w = a.world_mut();
+            w.resource_mut::<Stock>().0 = [[1234, 321], [0, 0]];
+            w.resource_mut::<Eclipse>().clock = 777.0;
+            let mut q = w.query::<&mut ResourceNode>();
+            for mut n in q.iter_mut(w) {
+                n.amount /= 3;
+            }
+            *w.resource_mut::<Research>() = Research { done: vec![Tech::Laderaum], current: Some((Tech::Zielsysteme, 0.25)) };
+        }
+        let first = grab(a.world_mut());
+        let bytes = encode(&first);
+        let mut b = colony_world();
+        b.insert_resource(PendingLoad(decode(&bytes).expect("lesbar")));
+        {
+            use bevy::ecs::system::RunSystemOnce;
+            b.world_mut().run_system_once(apply_load).unwrap();
+        }
+        b.world_mut().flush();
+        let second = grab(b.world_mut());
+        // Vergleich unabhängig von der Reihenfolge der Abfragen
+        let norm = |mut d: SaveData| {
+            d.structures.iter_mut().for_each(|s| s.rot = Quat::IDENTITY);
+            d.structures.sort_by(|x, y| x.pos.x.total_cmp(&y.pos.x).then(x.pos.z.total_cmp(&y.pos.z)));
+            d.units.iter_mut().for_each(|u| u.pos = Vec3::new(u.pos.x, 0.0, u.pos.z));
+            d.units.sort_by(|x, y| x.pos.x.total_cmp(&y.pos.x));
+            d.nodes.sort_by(|x, y| x.0.x.total_cmp(&y.0.x).then(x.0.z.total_cmp(&y.0.z)));
+            d
+        };
+        let (first, second) = (norm(first), norm(second));
+        assert_eq!(first.units, second.units, "Einheiten");
+        assert_eq!(first.structures, second.structures, "Gebäude");
+        assert_eq!(first.hqs, second.hqs, "HQ");
+        assert_eq!(first.nests, second.nests, "Nester");
+        assert_eq!(first.nodes, second.nodes, "Felder");
+        assert_eq!(first, second);
+    }
+
+    /// Geladene Einheiten bekommen dieselben vollen Lebenspunkte wie frisch gebaute
+    #[test]
+    fn loaded_units_have_the_same_max_hp_as_new_ones() {
+        let mut app = colony_world();
+        let spawned: Vec<(UnitKind, Entity)> = app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            let mut c = world.commands();
+            UnitKind::SAVED.iter().map(|k| (*k, crate::world::spawn_unit(&mut c, &kit, PLAYER, *k, Vec3::ZERO))).collect()
+        });
+        app.world_mut().flush();
+        for (k, e) in spawned {
+            assert_eq!(app.world().get::<Health>(e).unwrap().max, max_hp(k), "{k:?}");
+        }
     }
 
     #[test]
