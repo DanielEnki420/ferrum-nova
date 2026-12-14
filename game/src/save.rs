@@ -28,7 +28,7 @@ use crate::research::{Research, Tech};
 const MAGIC: &[u8; 4] = b"FNK1";
 /// 2: mit Forschung (research.rs), 3: mit Zufriedenheit, 4: mit Gegnerwahl (Aliens),
 /// 5: mit Alien-Nestern; ältere Stände bleiben lesbar
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
@@ -57,6 +57,8 @@ pub struct SavedStructure {
     pub hp: f32,
     /// Baufortschritt, None = fertig
     pub progress: Option<f32>,
+    /// Versetzt: baut sich ohne Heilen wieder auf (construction::KeepsHp, ab Version 6)
+    pub keeps_hp: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,9 +205,14 @@ fn checksum(b: &[u8]) -> u32 {
 }
 
 pub fn encode(d: &SaveData) -> Vec<u8> {
+    encode_as(d, VERSION)
+}
+
+/// Im Format einer bestimmten Version schreiben (ältere nur für Tests der Abwärtskompatibilität)
+fn encode_as(d: &SaveData, version: u8) -> Vec<u8> {
     let mut w = W::default();
     w.0.extend_from_slice(MAGIC);
-    w.u8(VERSION);
+    w.u8(version);
     w.u8(MapSize::ALL.iter().position(|s| *s == d.size).unwrap_or(0) as u8);
     w.u8(Difficulty::ALL.iter().position(|s| *s == d.difficulty).unwrap_or(1) as u8);
     w.f32(d.clock);
@@ -245,6 +252,9 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
         }
         w.f32(s.hp);
         w.f32(s.progress.unwrap_or(-1.0));
+        if version >= 6 {
+            w.u8(s.keeps_hp as u8);
+        }
     }
     w.u32(d.units.len() as u32);
     for u in &d.units {
@@ -332,7 +342,8 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
         let rot = Quat::from_array([r.f32()?, r.f32()?, r.f32()?, r.f32()?]).normalize();
         let hp = r.f32()?;
         let p = r.f32()?;
-        d.structures.push(SavedStructure { team, kind, pos, rot, hp, progress: (p >= 0.0).then_some(p) });
+        let keeps_hp = version >= 6 && r.u8()? == 1;
+        d.structures.push(SavedStructure { team, kind, pos, rot, hp, progress: (p >= 0.0).then_some(p), keeps_hp });
     }
     for _ in 0..r.count()? {
         d.units.push(SavedUnit {
@@ -531,6 +542,9 @@ pub fn apply_load(
             Some(p) => {
                 let e = spawn_structure(&mut commands, &kit, s.team, s.kind, s.pos, Some(s.rot));
                 commands.entity(e).insert(Construction { progress: p, dust: 0.0 });
+                if s.keeps_hp {
+                    commands.entity(e).insert(crate::construction::KeepsHp);
+                }
                 e
             }
         };
@@ -599,7 +613,7 @@ fn max_hp(kind: UnitKind) -> f32 {
 type SaveQueries<'w, 's> = (
     Query<'w, 's, (&'static Transform, &'static ResourceNode)>,
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Hq)>,
-    Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Structure, Option<&'static Construction>)>,
+    Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Structure, Option<&'static Construction>, Has<crate::construction::KeepsHp>)>,
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Unit, &'static Heading, Option<&'static Harvester>)>,
     Query<'w, 's, (&'static Transform, &'static Health, &'static crate::aliens::Nest)>,
 );
@@ -658,8 +672,8 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
         structures: q
             .2
             .iter()
-            .filter(|(_, _, h, _, _)| alive(h))
-            .map(|(t, team, h, s, c)| SavedStructure { team: *team, kind: s.0, pos: t.translation, rot: t.rotation, hp: h.hp, progress: c.map(|c| c.progress) })
+            .filter(|(_, _, h, _, _, _)| alive(h))
+            .map(|(t, team, h, s, c, keeps_hp)| SavedStructure { team: *team, kind: s.0, pos: t.translation, rot: t.rotation, hp: h.hp, progress: c.map(|c| c.progress), keeps_hp: keeps_hp && c.is_some() })
             .collect(),
         units: q
             .3
@@ -791,6 +805,7 @@ mod tests {
                     rot: Quat::from_rotation_y(i as f32 * 0.3),
                     hp: 100.0 + i as f32,
                     progress: (i % 3 == 0).then_some(0.4),
+                    keeps_hp: i % 6 == 0,
                 })
                 .collect(),
             units: UnitKind::SAVED
@@ -887,6 +902,10 @@ mod tests {
                 let e = if i % 3 == 0 {
                     let e = spawn_structure(&mut c, &kit, PLAYER, *k, pos, Some(Quat::from_rotation_y(0.5)));
                     c.entity(e).insert(Construction { progress: 0.4, dust: 0.0 });
+                    // versetzt: baut sich ohne Heilen wieder auf
+                    if i % 2 == 0 {
+                        c.entity(e).insert(crate::construction::KeepsHp);
+                    }
                     e
                 } else {
                     spawn_finished_structure(&mut c, &kit, PLAYER, *k, pos, Some(Quat::from_rotation_y(0.5)))
@@ -979,7 +998,8 @@ mod tests {
         (d.mood, d.grief) = (crate::colony::START_MOOD, 0.0);
         d.aliens = false;
         d.nests = None;
-        let mut b = encode(&d);
+        d.structures.iter_mut().for_each(|s| s.keeps_hp = false);
+        let mut b = encode_as(&d, 5);
         b.truncate(b.len() - 4 - 4 - 1 - 8 - 5); // Prüfsumme, Nester (4), Gegner (1), Zufriedenheit (8) und leeren Forschungsteil (5) weg
         b[4] = 1;
         let sum = checksum(&b);
@@ -990,6 +1010,18 @@ mod tests {
             d
         };
         assert_eq!(decode(&b).map(strip), Some(strip(d)));
+    }
+
+    /// Spielstände von vor dem Versetzen-Merker (Version 5) laden weiter
+    #[test]
+    fn version_5_saves_still_load() {
+        let mut d = sample();
+        d.structures.iter_mut().for_each(|s| s.keeps_hp = false);
+        let strip = |mut d: SaveData| {
+            d.structures.iter_mut().for_each(|s| s.rot = Quat::IDENTITY);
+            d
+        };
+        assert_eq!(decode(&encode_as(&d, 5)).map(strip), Some(strip(d)));
     }
 
     #[test]
