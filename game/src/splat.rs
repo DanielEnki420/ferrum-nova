@@ -67,9 +67,16 @@ pub const RETRY_GAP: f32 = if cfg!(test) { 0.05 } else { 1.5 };
 /// So lange darf das Laden der Geländebilder ohne jeden Fortschritt stehen
 pub const STALL_LIMIT: f32 = if cfg!(test) { 0.5 } else { 60.0 };
 
-/// Pfade der fehlgeschlagenen Dateien, ohne die gerade neu angeforderten
+/// Pfade der fehlgeschlagenen Dateien, ohne die gerade neu angeforderten, jeder nur einmal
+/// (manche Klänge teilen sich eine Datei)
 fn still_failed<'a, A: Asset>(server: &AssetServer, handles: impl Iterator<Item = &'a Handle<A>>, waiting: &[AssetPath<'static>]) -> Vec<AssetPath<'static>> {
-    handles.filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).filter(|p| !waiting.contains(p)).collect()
+    let mut out: Vec<AssetPath<'static>> = Vec::new();
+    for p in handles.filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()) {
+        if !waiting.contains(&p) && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// Neu anfordern fehlgeschlagener Dateien. Jede Datei hat ihr eigenes Budget von `MAX_RETRIES`
@@ -339,6 +346,79 @@ mod retry_tests {
         }
         let Probe(retries, handles) = &mut *p;
         retries.step(&server, handles.iter(), time.elapsed_secs());
+    }
+
+    /// Hängt das Laden (keine Antwort, kein Fehler), kommt nach `STALL_LIMIT` das Ersatzgelände
+    #[test]
+    fn stalled_terrain_falls_back() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::image::ImagePlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<TerrainMaterial>()
+            .add_systems(Update, finish_terrain);
+        // Echtzeituhr anlaufen lassen (ihr erster Schritt enthält die Startzeit der App)
+        for _ in 0..3 {
+            app.update();
+        }
+        // Griffe, die nie geladen werden und nie fehlschlagen
+        // (nicht Handle::default(): dort liegt das Standardbild)
+        let never = || vec![bevy::asset::uuid_handle!("6b1f0d5e-2c7a-4e8b-9f3d-1a2b3c4d5e6f"); LAYERS.len()];
+        app.insert_resource(PendingTerrain {
+            color: never(),
+            normal: never(),
+            rough: never(),
+            ao: never(),
+            retries: Retries::default(),
+            loaded: 0,
+            progress_at: None,
+        });
+        let start = std::time::Instant::now();
+        app.update();
+        std::thread::sleep(std::time::Duration::from_secs_f32(STALL_LIMIT * 0.5));
+        app.update();
+        assert!(app.world().contains_resource::<PendingTerrain>(), "zu früh aufgegeben");
+        while start.elapsed().as_secs_f32() < STALL_LIMIT * 4.0 {
+            app.update();
+            if !app.world().contains_resource::<PendingTerrain>() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("hängendes Laden ohne Ersatzgelände");
+    }
+
+    /// Mehrere Griffe auf dieselbe Datei (manche Klänge teilen sich eine) verbrauchen je Runde nur
+    /// einen Versuch und fordern die Datei nur einmal neu an (Nachprüfung N01)
+    #[test]
+    fn duplicate_handles_count_as_one_retry() {
+        let dir = std::env::temp_dir().join(format!("ferrum-dup-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() },
+            bevy::image::ImagePlugin::default(),
+        ))
+        .register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::empty()));
+        let server = app.world().resource::<AssetServer>().clone();
+        let h: Handle<Image> = server.load("same.png");
+        let handles = [h.clone(), h.clone(), h.clone()];
+        for _ in 0..500 {
+            app.update();
+            if server.load_state(&h).is_failed() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(server.load_state(&h).is_failed());
+        let mut r = Retries::default();
+        let (again, _) = r.step(&server, handles.iter(), 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(again, 1, "eine Datei, eine Neuanforderung");
+        assert_eq!(r.waiting.len(), 1);
+        assert_eq!(r.attempts.values().copied().collect::<Vec<_>>(), [1], "ein Versuch je Runde");
     }
 
     /// Jede fehlende Datei wird genau `MAX_RETRIES`-mal neu angefordert, auch eine, die erst

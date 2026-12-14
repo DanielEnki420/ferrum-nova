@@ -484,10 +484,15 @@ mod tests {
         // die erste Datei fehlt für immer: alle Versuche verbraucht
         let first: Handle<AudioSource> = server.load("first.ogg");
         app.world_mut().resource_mut::<Sounds>().banks[0].push(first.clone());
-        for _ in 0..600 {
+        // erst weiter, wenn die erste Datei ihr Budget verbraucht hat
+        let spent = |app: &App| app.world().resource::<Sounds>().retries.gave_up();
+        for _ in 0..1500 {
+            if spent(&app) {
+                break;
+            }
             step(&mut app);
         }
-        assert!(server.load_state(&first).is_failed());
+        assert!(spent(&app), "erste Datei nicht aufgegeben");
         // eine zweite fällt später aus und ist beim nächsten Versuch da
         let second: Handle<AudioSource> = server.load("second.ogg");
         app.world_mut().resource_mut::<Sounds>().banks[0].push(second.clone());

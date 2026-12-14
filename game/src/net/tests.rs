@@ -470,6 +470,16 @@ fn checksum_covers_node_amounts_and_queue_contents() {
     let a = set_queue(&mut app, UnitKind::Sammler);
     let b = set_queue(&mut app, UnitKind::Panzer);
     assert_ne!(a, b, "Inhalt der Bauschleife fehlt in der Prüfsumme");
+
+    // der Versetzt-Marker einer Baustelle
+    let mut app = duel_app();
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    run(&mut app, vec![(PLAYER, Cmd::Place { kind: BuildingKind::Geschuetzturm, pos, rot: None })]);
+    let mut q = app.world_mut().query_filtered::<Entity, (With<Construction>, With<NetId>)>();
+    let site = q.iter(app.world()).next().expect("Baustelle mit NetId");
+    let plain = sim::state_hash(app.world_mut());
+    app.world_mut().entity_mut(site).insert(crate::construction::KeepsHp);
+    assert_ne!(sim::state_hash(app.world_mut()), plain, "Versetzt-Marker fehlt in der Prüfsumme");
 }
 
 /// Mauer und Tor im selben Tick an dieselbe Stelle: das Tor ersetzt auch die eben erst gesetzte
@@ -960,16 +970,21 @@ fn fresh_sites_get_the_same_net_ids_and_target_on_both_peers() {
         }
         let place = |pos| (PLAYER, Cmd::Place { kind: BuildingKind::Geschuetzturm, pos, rot: None });
         run(&mut app, vec![place(a), place(b)]);
-        run(&mut app, vec![]);
+        // schon nach dem ersten Tick haben beide Baustellen ihre NetId
         let mut q = app.world_mut().query::<(&NetId, &Transform, &Structure)>();
         let mut ids: Vec<(i32, i32, u32)> = q.iter(app.world()).filter(|r| r.2.0 == BuildingKind::Geschuetzturm).map(|r| (r.1.translation.x as i32, r.1.translation.z as i32, r.0.0)).collect();
         ids.sort();
+        assert_eq!(ids.len(), 2, "nach dem ersten Tick: {ids:?}");
+        run(&mut app, vec![]);
         let target = app.world().get::<AttackTarget>(attacker.unwrap()).map(|t| t.0);
         let at = target.map(|t| flat(app.world().get::<Transform>(t).unwrap().translation)).unwrap_or(Vec3::NAN);
         (ids, at)
     };
     let (ids_a, at_a) = outcome(false);
     let (ids_b, at_b) = outcome(true);
+    let a = flat(player_hq() + Vec3::new(12.0, 0.0, -2.0));
+    let b = a - Vec3::Z * 10.0;
+    assert!(at_a.distance(a) < 0.01 || at_a.distance(b) < 0.01, "Ziel ist keine der Baustellen: {at_a}");
     assert_eq!(ids_a, ids_b, "Baustellen bekommen andere NetIds");
     assert!(at_a.distance(at_b) < 0.01, "anderes Ziel: {at_a} gegen {at_b}");
 }
@@ -1004,4 +1019,10 @@ fn moving_onto_a_building_relocated_in_place_is_refused() {
     run(&mut app, moves.to_vec());
     let at_a = structures_of(&mut app, kind).into_iter().filter(|s| flat(s.0).distance(flat(a)) < 0.01).count();
     assert_eq!(at_a, 1, "Gebäude an derselben Stelle: {:?}", structures_of(&mut app, kind));
+    // das erste wurde wirklich an Ort und Stelle versetzt (baut sich ohne Heilen neu auf),
+    // das zweite steht unverändert
+    let mut q = app.world_mut().query::<(&Transform, &Structure, Has<Construction>, Has<crate::construction::KeepsHp>)>();
+    let rows: Vec<_> = q.iter(app.world()).filter(|r| r.1.0 == kind).map(|r| (flat(r.0.translation), r.2, r.3)).collect();
+    assert!(rows.iter().any(|r| r.0.distance(flat(a)) < 0.01 && r.1 && r.2), "kein Wiederaufbau an Ort und Stelle: {rows:?}");
+    assert!(rows.iter().any(|r| r.0.distance(flat(b)) < 0.01 && !r.1), "zweites Gebäude verändert: {rows:?}");
 }
