@@ -794,11 +794,13 @@ pub fn deaths(
             fx.write(FxEvent::Death { pos: t.translation, big: building.is_some_and(|b| b.radius > 2.5), wreck });
         }
         match building {
-            // Gebäude scheiden sofort aus dem Spiel aus, das Modell stürzt aber erst noch ein
+            // Gebäude scheiden sofort aus dem Spiel aus, das Modell stürzt aber erst noch ein.
+            // Ohne NetId: Die Einsturzanimation läuft je Bild und darf nicht in die Duell-Prüfsumme.
             Some(b) => {
                 commands
                     .entity(e)
                     .remove::<(Team, Health, Building, Structure, Hq, Depot, Weapon, AttackTarget, TurretRef, RisePivot, Construction, Selected, crate::aliens::Nest)>()
+                    .remove::<NetId>()
                     .insert(crate::fx::Collapse::new(t, b.radius));
             }
             None => commands.entity(e).try_despawn(),

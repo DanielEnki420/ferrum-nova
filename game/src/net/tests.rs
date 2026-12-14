@@ -873,3 +873,35 @@ fn fresh_sites_get_the_same_net_ids_and_target_on_both_peers() {
     assert_eq!(ids_a, ids_b, "Baustellen bekommen andere NetIds");
     assert!(at_a.distance(at_b) < 0.01, "anderes Ziel: {at_a} gegen {at_b}");
 }
+
+/// Ein einstürzendes Gebäude zählt nicht mehr zur Prüfsumme: Die Einsturzanimation läuft je Bild,
+/// also auf beiden Rechnern verschieden schnell
+#[test]
+fn collapsing_buildings_do_not_enter_the_checksum() {
+    let mut app = duel_app();
+    let pos = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let (e, _) = build_here(&mut app, PLAYER, BuildingKind::Geschuetzturm, pos);
+    app.world_mut().get_mut::<Health>(e).unwrap().hp = 0.0;
+    run(&mut app, vec![]);
+    assert!(app.world().get::<crate::fx::Collapse>(e).is_some(), "Einsturz begonnen");
+    let before = crate::sim::state_hash(app.world_mut());
+    // ein Bild Einsturzanimation auf nur einem Rechner
+    app.world_mut().get_mut::<Transform>(e).unwrap().translation.y -= 0.3;
+    assert_eq!(crate::sim::state_hash(app.world_mut()), before, "Einsturz verändert die Prüfsumme");
+}
+
+/// Ein Gebäude wird auf seine eigene Stelle versetzt, ein zweites im selben Tick ebenfalls dorthin:
+/// nur eines darf dort stehen
+#[test]
+fn moving_onto_a_building_relocated_in_place_is_refused() {
+    let mut app = duel_app();
+    let kind = BuildingKind::Geschuetzturm;
+    let a = player_hq() + Vec3::new(12.0, 0.0, -2.0);
+    let b = player_hq() + Vec3::new(2.0, 0.0, -13.0);
+    let (_, first) = build_here(&mut app, PLAYER, kind, a);
+    let (_, second) = build_here(&mut app, PLAYER, kind, b);
+    let moves = [first, second].map(|id| (PLAYER, Cmd::Relocate { building: id, pos: a, rot: None }));
+    run(&mut app, moves.to_vec());
+    let at_a = structures_of(&mut app, kind).into_iter().filter(|s| flat(s.0).distance(flat(a)) < 0.01).count();
+    assert_eq!(at_a, 1, "Gebäude an derselben Stelle: {:?}", structures_of(&mut app, kind));
+}

@@ -318,7 +318,7 @@ pub fn placement_input(
     window: Query<&Window, With<PrimaryWindow>>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     // Auswahlkarten unten links zählen wie die Leisten: ein Klick darauf baut nichts
-    (ui_scale, cards): (Res<UiScale>, Query<&bevy::ui::RelativeCursorPosition, With<crate::hud::SelCard>>),
+    (ui_scale, cards): (Res<UiScale>, Query<&bevy::ui::RelativeCursorPosition, Or<(With<crate::hud::SelCard>, With<crate::hud::ClickShield>)>>),
     kit: Res<ModelKit>,
     stock: Res<Stock>,
     mut placing: ResMut<Placing>,
@@ -627,6 +627,7 @@ pub fn rebuild(
                 for (i, v) in back.iter().enumerate() {
                     stock.0[team.0 as usize][i] += v;
                 }
+                list.retain(|site| flat(site.pos).distance(flat(old)) > 0.01);
             }
             Some((to, rot)) => {
                 // Platz prüfen, als stünde das Gebäude nicht mehr an der alten Stelle
@@ -646,7 +647,7 @@ pub fn rebuild(
                     }
                 }
                 let e = spawn_structure(&mut commands, &kit, r.team, kind, to, Some(rot.unwrap_or(t.rotation)));
-                // ein noch unfertiges Gebäude macht dort weiter, wo es war (Versetzen spart keine Bauzeit)
+                // neu ab halber Bauzeit, ein weniger weit gebautes ab seinem Stand (Versetzen spart keine Bauzeit)
                 let progress = building.map_or(RELOCATE_PROGRESS, |c| c.progress.min(RELOCATE_PROGRESS));
                 commands.entity(e).insert((Construction { progress, dust: 0.0 }, Health { hp: hp.hp.min(hp.max), max: hp.max }));
                 // auch beim erneuten Versetzen während des Wiederaufbaus (sonst heilt zweimal Versetzen)
@@ -657,7 +658,8 @@ pub fn rebuild(
                 fx.write(FxEvent::BuildDust { pos: terrain::on_ground(to), radius: kind.radius() });
             }
         }
-        list.retain(|site| flat(site.pos).distance(flat(old)) > 0.01);
+        // (beim Versetzen ist die alte Stelle schon frei; hier aufzuräumen löschte sonst den neuen
+        // Platz, wenn ein Gebäude auf seine eigene Stelle versetzt wird)
         commands.entity(r.building).try_despawn();
         done.push(r.building);
         fx.write(FxEvent::BuildDust { pos: old, radius: kind.radius() });
