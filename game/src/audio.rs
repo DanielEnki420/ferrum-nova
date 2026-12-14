@@ -191,22 +191,18 @@ pub(crate) fn storage_set(_key: &str, _value: &str) {
     }
 }
 
-#[derive(Resource)]
+/// Klänge je Zeitalter (Jetzt, 2000, 1996). Ein Satz wird erst geladen, wenn sein Zeitalter
+/// das erste Mal dran ist: Wer nie per Zeitsprung reist, lädt die anderen nicht herunter.
+#[derive(Resource, Default)]
 pub struct Sounds {
-    clips: Vec<Handle<AudioSource>>,
-    /// Fassung im Klang von 2000 (Zeitsprung, era.rs)
-    y2000: Vec<Handle<AudioSource>>,
-    /// Fassung im Klang von 1996
-    retro: Vec<Handle<AudioSource>>,
+    banks: [Vec<Handle<AudioSource>>; 3],
 }
 
-impl Sounds {
-    fn bank(&self, era: Era) -> &[Handle<AudioSource>] {
-        match era {
-            Era::Now => &self.clips,
-            Era::Y2000 => &self.y2000,
-            Era::Retro => &self.retro,
-        }
+fn era_slot(era: Era) -> usize {
+    match era {
+        Era::Now => 0,
+        Era::Y2000 => 1,
+        Era::Retro => 2,
     }
 }
 
@@ -219,22 +215,19 @@ pub struct MusicTrack(Era);
 
 const MUSIC_VOLUME: f32 = 0.32;
 
-pub fn setup_audio(mut commands: Commands, assets: Res<AssetServer>, prefs: Res<SoundPrefs>, era: Res<Era>) {
-    let load = |dir: &str| Sfx::ALL.iter().map(|s| assets.load(format!("sounds/{dir}{}.ogg", s.file()))).collect();
-    commands.insert_resource(Sounds { clips: load(""), y2000: load("y2000/"), retro: load("retro/") });
-    let tracks = [(Era::Now, "sounds/music.ogg"), (Era::Y2000, "sounds/y2000/music.ogg"), (Era::Retro, "sounds/retro/music.ogg")];
-    for (track, file) in tracks {
-        commands.spawn((
-            AudioPlayer::new(assets.load(file)),
-            PlaybackSettings {
-                mode: PlaybackMode::Loop,
-                volume: Volume::Linear(MUSIC_VOLUME),
-                paused: !prefs.music || track != *era,
-                ..default()
-            },
-            MusicTrack(track),
-        ));
+/// Klänge und Musik des aktuellen Zeitalters laden, sobald es das erste Mal dran ist
+pub fn load_era_audio(mut commands: Commands, assets: Res<AssetServer>, prefs: Res<SoundPrefs>, era: Res<Era>, mut sounds: ResMut<Sounds>) {
+    let slot = era_slot(*era);
+    if !sounds.banks[slot].is_empty() {
+        return;
     }
+    let dir = ["", "y2000/", "retro/"][slot];
+    sounds.banks[slot] = Sfx::ALL.iter().map(|s| assets.load(format!("sounds/{dir}{}.ogg", s.file()))).collect();
+    commands.spawn((
+        AudioPlayer::new(assets.load(format!("sounds/{dir}music.ogg"))),
+        PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::Linear(MUSIC_VOLUME), paused: !prefs.music, ..default() },
+        MusicTrack(*era),
+    ));
 }
 
 /// Effekt-Ereignisse in Geräusche übersetzen
@@ -325,7 +318,7 @@ pub fn game_sounds(
 pub fn play_sounds(
     mut commands: Commands,
     mut requests: MessageReader<PlaySfx>,
-    sounds: Option<Res<Sounds>>,
+    sounds: Res<Sounds>,
     prefs: Res<SoundPrefs>,
     rig: Res<CamRig>,
     time: Res<Time<Real>>,
@@ -334,7 +327,11 @@ pub fn play_sounds(
     era: Res<Era>,
     mut last: Local<Vec<f32>>,
 ) {
-    let Some(sounds) = sounds else { return };
+    let bank = &sounds.banks[era_slot(*era)];
+    if bank.is_empty() {
+        requests.clear();
+        return;
+    }
     if !prefs.sfx {
         requests.clear();
         return;
@@ -370,7 +367,7 @@ pub fn play_sounds(
         total += 1;
         let speed = r.sfx.pitch() * if r.sfx.positional() { rng.range(0.92, 1.08) } else { 1.0 };
         commands.spawn((
-            AudioPlayer::new(sounds.bank(*era)[i].clone()),
+            AudioPlayer::new(bank[i].clone()),
             PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), speed, ..default() },
             Voice(r.sfx),
         ));
@@ -391,4 +388,31 @@ pub fn apply_prefs(prefs: Res<SoundPrefs>, era: Res<Era>, music: Query<(&AudioSi
         prefs.save();
     }
     *saved = Some(*prefs);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn era_sounds_load_only_when_needed() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::audio::AudioPlugin::default()))
+            .insert_resource(SoundPrefs { sfx: true, music: false })
+            .insert_resource(Era::Now)
+            .init_resource::<Sounds>()
+            .add_systems(Update, load_era_audio);
+        app.update();
+        app.update();
+        let loaded = |app: &App| app.world().resource::<Sounds>().banks.iter().map(|b| !b.is_empty()).collect::<Vec<_>>();
+        assert_eq!(loaded(&app), [true, false, false], "zu Beginn nur die Klänge von heute");
+        let tracks = |app: &mut App| app.world_mut().query::<&MusicTrack>().iter(app.world()).count();
+        assert_eq!(tracks(&mut app), 1);
+        *app.world_mut().resource_mut::<Era>() = Era::Retro;
+        app.update();
+        *app.world_mut().resource_mut::<Era>() = Era::Now;
+        app.update();
+        assert_eq!(loaded(&app), [true, false, true], "1996 erst nach dem Zeitsprung");
+        assert_eq!(tracks(&mut app), 2, "jede Musik nur einmal");
+    }
 }

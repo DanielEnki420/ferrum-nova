@@ -93,6 +93,7 @@ fn main() {
         })
         .insert_resource(config)
         .insert_resource(audio::SoundPrefs::load())
+        .init_resource::<audio::Sounds>()
         .add_message::<audio::PlaySfx>()
         .init_resource::<frame::Phase>()
         .init_resource::<fog::FogGrid>()
@@ -116,7 +117,7 @@ fn main() {
         .add_message::<construction::PlaceRequest>()
         .add_message::<fx::FxEvent>()
         .add_systems(Startup, fog::setup_fog.before(world::setup_world).before(vegetation::setup_vegetation))
-        .add_systems(Startup, (world::setup_world, input::setup_camera, hud::setup_hud, hud::setup_perf, minimap::setup_minimap, splat::load_terrain_textures, vegetation::setup_vegetation, atmo::setup_atmo, frame::setup_frame, frame::autostart, audio::setup_audio))
+        .add_systems(Startup, (world::setup_world, input::setup_camera, hud::setup_hud, hud::setup_perf, minimap::setup_minimap, splat::load_terrain_textures, vegetation::setup_vegetation, atmo::setup_atmo, frame::setup_frame, frame::autostart))
         .add_systems(Startup, (colony::setup_colony, colony::setup_colony_hud.after(hud::setup_hud)))
         .add_systems(Startup, (research::setup_research, research::setup_research_panel.after(hud::setup_hud)))
         // Spielstand: vor dem Weltaufbau lesen, danach aufbauen (save.rs)
@@ -164,7 +165,7 @@ fn main() {
                 campaign::enforce_unlocks,
                 frame::hide_loading,
                 (fog::update_fog, fog::hide_enemies).chain(),
-                (audio::fx_sounds, audio::game_sounds, audio::play_sounds, audio::apply_prefs).chain(),
+                (audio::load_era_audio, audio::fx_sounds, audio::game_sounds, audio::play_sounds, audio::apply_prefs).chain(),
                 hud::update_hud,
                 hud::update_selection_panel,
                 hud::selection_cards,

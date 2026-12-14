@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 # Nur die Bevy-Teile, die das Spiel braucht (kleinere WebAssembly-Datei).
-# Weggelassen: 2D, Gamepads, Picking, Szenen, Animation. Ton nur als Ogg Vorbis.
+# Weggelassen: 2D, Gamepads, Picking, Szenen, Animation, glTF-Modelle, PNG. Ton nur als Ogg Vorbis.
 bevy = { version = "0.20.1", default-features = false, features = [
     "default_app",
     "std",
@@ -33,11 +33,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_post_process",
     "bevy_anti_alias",
     "smaa_luts",
-    "bevy_gltf",
     "tonemapping_luts",
     "ktx2",
     "zstd_rust",
-    "png",
     "jpeg",
     "bevy_ui",
     "bevy_ui_render",
