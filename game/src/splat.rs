@@ -5,7 +5,7 @@
 //! und bricht die Kachelung mit einer zweiten, gedrehten Abtastung auf.
 
 use crate::terrain;
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{AssetLoadFailedEvent, AssetPath, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -53,11 +53,16 @@ pub struct PendingTerrain {
     /// Schon wiederholte Ladeversuche und wann der nächste fällig ist (Sekunden Echtzeit)
     retries: u32,
     next_try: f32,
+    /// Neu angeforderte Bilder, deren Ergebnis noch aussteht: Bevy meldet sie bis dahin weiter als
+    /// fehlgeschlagen, sie dürfen also nicht gleich noch einmal zählen
+    waiting: Vec<AssetPath<'static>>,
 }
 
 /// So oft wird ein fehlgeschlagenes Bild neu angefordert, bevor das Ersatzgelände kommt:
 /// Ein einzelner Aussetzer im Netz soll nicht die ganze Bodentextur kosten.
 pub const MAX_RETRIES: u32 = 3;
+/// Wartezeit vor dem n-ten neuen Versuch: n mal so lang (in Tests kurz)
+pub const RETRY_GAP: f32 = if cfg!(test) { 0.05 } else { 1.5 };
 
 #[derive(Debug, PartialEq)]
 pub enum Retry {
@@ -67,6 +72,11 @@ pub enum Retry {
     Now,
     /// Aufgeben: Ersatzgelände
     GiveUp,
+}
+
+/// Pfade der fehlgeschlagenen Dateien, ohne die gerade neu angeforderten
+pub fn still_failed<'a, A: Asset>(server: &AssetServer, handles: impl Iterator<Item = &'a Handle<A>>, waiting: &[AssetPath<'static>]) -> Vec<AssetPath<'static>> {
+    handles.filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).filter(|p| !waiting.contains(p)).collect()
 }
 
 pub fn retry_step(retries: u32, next_try: f32, now: f32) -> Retry {
@@ -93,6 +103,7 @@ pub fn load_terrain_textures(mut commands: Commands, server: Res<AssetServer>) {
         ao: LAYERS.iter().map(|l| linear(&format!("{l}_ao"))).collect(),
         retries: 0,
         next_try: 0.0,
+        waiting: Vec::new(),
     });
 }
 
@@ -107,20 +118,28 @@ pub fn finish_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut terrain_mats: ResMut<Assets<TerrainMaterial>>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
+    mut failures: MessageReader<AssetLoadFailedEvent<Image>>,
 ) {
-    let Some(mut p) = pending else { return };
-    let failed: Vec<_> = p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao).filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).collect();
+    let Some(mut p) = pending else {
+        failures.clear();
+        return;
+    };
+    for f in failures.read() {
+        p.waiting.retain(|w| *w != f.path);
+    }
+    let failed = still_failed(&server, p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao), &p.waiting);
     if !failed.is_empty() {
         let now = time.elapsed_secs();
         match retry_step(p.retries, p.next_try, now) {
             Retry::Wait => return,
             Retry::Now => {
                 p.retries += 1;
-                p.next_try = now + 1.5 * p.retries as f32;
+                p.next_try = now + RETRY_GAP * p.retries as f32;
                 warn!("Geländetexturen: {} Bild(er) nicht geladen, Versuch {} von {MAX_RETRIES}", failed.len(), p.retries);
                 // Bevy behält beim Neuladen die Einstellungen des Bildes (linear statt sRGB)
                 for path in failed {
-                    server.reload(path);
+                    server.reload(path.clone());
+                    p.waiting.push(path);
                 }
                 return;
             }
