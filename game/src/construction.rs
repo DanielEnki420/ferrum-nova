@@ -343,7 +343,8 @@ pub fn placement_input(
         // auf deutschen Tastaturen die Taste "Ü"
         (KeyCode::BracketLeft, BuildingKind::Radar),
     ] {
-        if keys.just_pressed(key) {
+        // Strg/Cmd+Taste gehört dem Browser (Cmd+H, Strg+0, Cmd+, ...)
+        if keys.just_pressed(key) && !crate::input::modifiers(&keys).1 {
             placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };
             placing.line_start = None;
             placing.moving = None;

@@ -362,7 +362,8 @@ pub struct ClickMode {
 }
 
 pub fn toggle_click_mode(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<ClickMode>) {
-    if keys.just_pressed(KeyCode::KeyL) {
+    // Strg/Cmd+Taste gehört dem Browser (Cmd+L: Adressleiste)
+    if keys.just_pressed(KeyCode::KeyL) && !modifiers(&keys).1 {
         mode.left_commands = !mode.left_commands;
     }
 }
@@ -715,6 +716,9 @@ pub fn order_hotkeys(
     sel: Query<(&NetId, &Team), (With<Selected>, With<Unit>)>,
     mut outbox: ResMut<crate::net::cmd::Outbox>,
 ) {
+    if modifiers(&keys).1 {
+        return;
+    }
     let stop = keys.just_pressed(KeyCode::KeyR);
     let hold = keys.just_pressed(KeyCode::KeyT);
     if !stop && !hold {
@@ -977,7 +981,7 @@ pub fn select_army(
     keys: Res<ButtonInput<KeyCode>>,
     units: Query<(Entity, &Team, Has<Weapon>, Has<Selected>, Has<Unit>)>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyF) {
+    if !keys.just_pressed(KeyCode::KeyF) || modifiers(&keys).1 {
         return;
     }
     for (e, team, armed, sel, is_unit) in &units {
@@ -989,5 +993,49 @@ pub fn select_army(
         } else if sel {
             commands.entity(e).remove::<Selected>();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{Unit, UnitKind, Weapon};
+    use crate::net::cmd::Outbox;
+
+    /// Ein Frame, in dem die Tasten gerade gedrückt wurden
+    fn press(app: &mut App, keys: &[KeyCode]) {
+        let mut input = ButtonInput::<KeyCode>::default();
+        for k in keys {
+            input.press(*k);
+        }
+        app.insert_resource(input);
+        app.update();
+    }
+
+    /// Strg/Cmd+Taste gehört dem Browser: Cmd+L, Cmd+F, Cmd+R, Cmd+T lösen nichts im Spiel aus,
+    /// dieselben Tasten allein schon
+    #[test]
+    fn browser_shortcuts_do_not_trigger_game_hotkeys() {
+        let run = |modifier: Option<KeyCode>| {
+            let mut app = App::new();
+            app.init_resource::<ClickMode>().init_resource::<Outbox>();
+            app.add_systems(Update, (toggle_click_mode, select_army, order_hotkeys));
+            let me = crate::net::me();
+            let unit = app.world_mut().spawn((me, Unit { kind: UnitKind::Panzer, speed: 6.0, radius: 1.4 }, Weapon { range: 11.0, damage: 18.0, cooldown: 1.1, timer: 0.0, projectile_speed: 38.0, rocket: false, splash: 0.0, arc: 0.0 }, Selected, crate::components::NetId(1))).id();
+            app.world_mut().entity_mut(unit).remove::<Selected>();
+            let with = |k: KeyCode| modifier.into_iter().chain([k]).collect::<Vec<_>>();
+            press(&mut app, &with(KeyCode::KeyL));
+            let mode = app.world().resource::<ClickMode>().left_commands;
+            press(&mut app, &with(KeyCode::KeyF));
+            let army = app.world().get::<Selected>(unit).is_some();
+            app.world_mut().entity_mut(unit).insert(Selected);
+            press(&mut app, &with(KeyCode::KeyR));
+            press(&mut app, &with(KeyCode::KeyT));
+            let orders = app.world().resource::<Outbox>().0.len();
+            (mode, army, orders)
+        };
+        assert_eq!(run(None), (true, true, 2), "ohne Strg/Cmd wirken die Tasten");
+        assert_eq!(run(Some(KeyCode::SuperLeft)), (false, false, 0), "Cmd+Taste");
+        assert_eq!(run(Some(KeyCode::ControlLeft)), (false, false, 0), "Strg+Taste");
     }
 }
