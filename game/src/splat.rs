@@ -50,6 +50,33 @@ pub struct PendingTerrain {
     normal: Vec<Handle<Image>>,
     rough: Vec<Handle<Image>>,
     ao: Vec<Handle<Image>>,
+    /// Schon wiederholte Ladeversuche und wann der nächste fällig ist (Sekunden Echtzeit)
+    retries: u32,
+    next_try: f32,
+}
+
+/// So oft wird ein fehlgeschlagenes Bild neu angefordert, bevor das Ersatzgelände kommt:
+/// Ein einzelner Aussetzer im Netz soll nicht die ganze Bodentextur kosten.
+const MAX_RETRIES: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+enum Retry {
+    /// Kurz warten, damit der Server nicht im Takt der Bilder bestürmt wird
+    Wait,
+    /// Fehlgeschlagene Bilder jetzt neu anfordern
+    Now,
+    /// Aufgeben: Ersatzgelände
+    GiveUp,
+}
+
+fn retry_step(retries: u32, next_try: f32, now: f32) -> Retry {
+    if now < next_try {
+        Retry::Wait
+    } else if retries < MAX_RETRIES {
+        Retry::Now
+    } else {
+        Retry::GiveUp
+    }
 }
 
 pub fn load_terrain_textures(mut commands: Commands, server: Res<AssetServer>) {
@@ -64,6 +91,8 @@ pub fn load_terrain_textures(mut commands: Commands, server: Res<AssetServer>) {
         normal: LAYERS.iter().map(|l| linear(&format!("{l}_normal"))).collect(),
         rough: LAYERS.iter().map(|l| linear(&format!("{l}_rough"))).collect(),
         ao: LAYERS.iter().map(|l| linear(&format!("{l}_ao"))).collect(),
+        retries: 0,
+        next_try: 0.0,
     });
 }
 
@@ -71,21 +100,39 @@ pub fn load_terrain_textures(mut commands: Commands, server: Res<AssetServer>) {
 /// Fehlt etwas, kommt das alte, rein prozedurale Gelände.
 pub fn finish_terrain(
     mut commands: Commands,
-    pending: Option<Res<PendingTerrain>>,
+    pending: Option<ResMut<PendingTerrain>>,
     server: Res<AssetServer>,
+    time: Res<Time<Real>>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut terrain_mats: ResMut<Assets<TerrainMaterial>>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Some(p) = pending else { return };
-    let all = || p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao);
-    if all().any(|h| server.load_state(h).is_failed()) {
-        warn!("Geländetexturen fehlen, nutze prozedurales Gelände");
-        commands.remove_resource::<PendingTerrain>();
-        spawn_fallback(&mut commands, &mut meshes, &mut images, &mut std_mats);
-        return;
+    let Some(mut p) = pending else { return };
+    let failed: Vec<_> = p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao).filter(|h| server.load_state(*h).is_failed()).filter_map(|h| h.path().cloned()).collect();
+    if !failed.is_empty() {
+        let now = time.elapsed_secs();
+        match retry_step(p.retries, p.next_try, now) {
+            Retry::Wait => return,
+            Retry::Now => {
+                p.retries += 1;
+                p.next_try = now + 1.5 * p.retries as f32;
+                warn!("Geländetexturen: {} Bild(er) nicht geladen, Versuch {} von {MAX_RETRIES}", failed.len(), p.retries);
+                // Bevy behält beim Neuladen die Einstellungen des Bildes (linear statt sRGB)
+                for path in failed {
+                    server.reload(path);
+                }
+                return;
+            }
+            Retry::GiveUp => {
+                warn!("Geländetexturen fehlen, nutze prozedurales Gelände");
+                commands.remove_resource::<PendingTerrain>();
+                spawn_fallback(&mut commands, &mut meshes, &mut images, &mut std_mats);
+                return;
+            }
+        }
     }
+    let all = || p.color.iter().chain(&p.normal).chain(&p.rough).chain(&p.ao);
     if !all().all(|h| images.contains(h)) {
         return;
     }
@@ -230,4 +277,61 @@ fn downsample(px: &[u8], size: u32) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn failed_textures_are_retried_before_giving_up() {
+        assert_eq!(retry_step(0, 0.0, 0.0), Retry::Now, "erster Fehler: sofort neu anfordern");
+        assert_eq!(retry_step(1, 1.5, 1.0), Retry::Wait, "danach erst nach einer Pause");
+        assert_eq!(retry_step(1, 1.5, 1.6), Retry::Now);
+        assert_eq!(retry_step(MAX_RETRIES - 1, 0.0, 9.0), Retry::Now);
+        assert_eq!(retry_step(MAX_RETRIES, 0.0, 9.0), Retry::GiveUp, "nach allen Versuchen: Ersatzgelände");
+        assert_eq!(retry_step(MAX_RETRIES, 20.0, 9.0), Retry::Wait, "auch der letzte Versuch bekommt seine Zeit");
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+
+    /// Ein Bild, das beim ersten Versuch fehlt, lässt sich neu anfordern und behält dabei seine
+    /// Einstellung (linear statt sRGB, wichtig für Normalmaps)
+    #[test]
+    fn a_failed_texture_loads_on_reload_with_its_settings() {
+        let dir = std::env::temp_dir().join(format!("ferrum-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("terrain")).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() },
+            bevy::image::ImagePlugin::default(),
+        ))
+        // ohne Grafikteil meldet sonst niemand den Bildlader an
+        .register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::empty()));
+        let server = app.world().resource::<AssetServer>().clone();
+        let h: Handle<Image> = server.load_builder().with_settings(|s: &mut ImageLoaderSettings| s.is_srgb = false).load("terrain/rock_ao.jpg");
+        let settle = |app: &mut App, want: fn(&bevy::asset::LoadState) -> bool| {
+            for _ in 0..500 {
+                app.update();
+                if want(&server.load_state(&h)) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            false
+        };
+        let ok = settle(&mut app, |s| s.is_failed());
+        assert!(ok, "ohne Datei schlägt das Laden fehl: {:?}", server.load_state(&h));
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/terrain/rock_ao.jpg"), dir.join("terrain/rock_ao.jpg")).unwrap();
+        server.reload(h.path().unwrap().clone());
+        assert!(settle(&mut app, |s| s.is_loaded()), "nach dem Neuladen ist das Bild da");
+        let img = app.world().resource::<Assets<Image>>().get(&h).expect("Bild");
+        assert!(!img.texture_descriptor.format.is_srgb(), "Einstellung linear bleibt erhalten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
