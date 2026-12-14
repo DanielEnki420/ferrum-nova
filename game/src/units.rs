@@ -91,23 +91,58 @@ pub fn snapshot(
 }
 
 /// Bewaffnete Einheiten suchen sich selbst Ziele, wenn sie nicht gerade einen Marschbefehl haben
+/// So weit (m) helfen Einheiten Nachbarn, die gerade kämpfen
+pub const ASSIST: f32 = 16.0;
+
+#[allow(clippy::type_complexity)]
 pub fn auto_target(
     mut commands: Commands,
     snap: Res<Snapshot>,
-    q: Query<(Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>, Option<&crate::ai::AiRole>), (Without<AttackTarget>, Without<Construction>, Without<crate::aliens::Burrowed>)>,
+    q: Query<
+        (Entity, &Weapon, &Team, Has<MoveTo>, Has<AttackMove>, Has<HoldPosition>, Option<&crate::ai::AiRole>, Option<&AttackTarget>, Has<AutoTarget>),
+        (Without<Construction>, Without<crate::aliens::Burrowed>),
+    >,
     (seen, rules, ai): (Option<Res<crate::sim::SimSight>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::ai::AiState>>),
 ) {
     // Kolonie: VAARs Späher erkundet nur und schießt nicht, sonst gäbe es vor der ersten Welle Gefechte
     let quiet_scout = ai.is_some_and(|a| a.colony);
-    for (e, w, team, moving, amove, hold, role) in &q {
+    // Wer gerade auf wen schießt: Nachbarn helfen mit
+    let mut fights: HashMap<Entity, Vec<(Team, Vec3)>> = HashMap::default();
+    for (e, _, team, _, _, _, _, atk, _) in &q {
+        if let (Some(a), Some(me)) = (atk, snap.get(&e)) {
+            fights.entry(a.0).or_default().push((*team, me.pos));
+        }
+    }
+    for (e, w, team, moving, amove, hold, role, atk, auto) in &q {
         if quiet_scout && role == Some(&crate::ai::AiRole::Scout) {
+            continue;
+        }
+        let Some(me) = snap.get(&e) else { continue };
+        if let Some(a) = atk {
+            // Selbst gewähltes Ziel (die KI führt ihre Truppen selbst): ist es ein Gebäude oder
+            // außer Reichweite und steht eine feindliche Einheit in Reichweite, auf sie wechseln
+            if !auto || role.is_some() || me.is_building {
+                continue;
+            }
+            let Some(cur) = snap.get(&a.0) else { continue };
+            let in_range = |o: &Snap| dist2d(me.pos, o.pos) - o.radius <= w.range;
+            if !cur.is_building && in_range(cur) {
+                continue;
+            }
+            let better = snap
+                .iter()
+                .filter(|(oe, o)| **oe != a.0 && o.team != *team && !o.is_building && in_range(o))
+                .min_by(|x, y| dist2d(me.pos, x.1.pos).total_cmp(&dist2d(me.pos, y.1.pos)))
+                .map(|(oe, _)| *oe);
+            if let Some(t) = better {
+                commands.entity(e).insert(AttackTarget(t));
+            }
             continue;
         }
         let fogged = crate::sim::fogged_team(rules.as_deref(), *team);
         if moving && !amove {
             continue;
         }
-        let Some(me) = snap.get(&e) else { continue };
         // wer die Stellung hält, sucht nur Ziele in Schussweite
         let sight = if hold { w.range } else { w.range + 6.0 };
         let mut best: Option<(Entity, f32)> = None;
@@ -125,9 +160,22 @@ pub fn auto_target(
                 best = Some((*oe, d));
             }
         }
+        // Nichts in eigener Sicht: Nachbarn helfen, die gerade kämpfen (nicht beim Halten)
+        if best.is_none() && !hold && !me.is_building {
+            for (oe, o) in snap.iter() {
+                if o.team == *team || o.wall {
+                    continue;
+                }
+                let helping = fights.get(oe).is_some_and(|list| list.iter().any(|(t, p)| t == team && dist2d(*p, me.pos) < ASSIST));
+                let d = dist2d(me.pos, o.pos) - o.radius;
+                if helping && d < w.range + ASSIST && best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((*oe, d));
+                }
+            }
+        }
         if let Some((t, _)) = best {
             let mut ec = commands.entity(e);
-            ec.insert(AttackTarget(t));
+            ec.insert((AttackTarget(t), AutoTarget));
             // Stehende Einheiten der Spieler (nicht die KI, die ihre Truppen selbst führt) merken sich
             // ihren Platz und verfolgen nur ein Stück weit; im Angriffsmarsch gibt es keine Leine
             if !moving && role.is_none() && !me.is_building {
@@ -159,7 +207,7 @@ pub fn combat(
         let k = if structure.is_some() { crate::colony::rate(colony.as_deref(), *team) } else { 1.0 };
         w.timer = (w.timer - dt * k).max(0.0);
         let Some(tgt) = snap.get(&target.0) else {
-            commands.entity(e).remove::<AttackTarget>();
+            commands.entity(e).remove::<(AttackTarget, AutoTarget)>();
             continue;
         };
         let to = flat(tgt.pos - t.translation);

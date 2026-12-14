@@ -328,6 +328,10 @@ pub struct MoveTo(pub Vec3);
 #[derive(Component)]
 pub struct AttackTarget(pub Entity);
 
+/// Das Ziel hat die Einheit selbst gewählt (kein Befehl): sie darf auf ein besseres wechseln
+#[derive(Component)]
+pub struct AutoTarget;
+
 /// Ziel von selbst gewählt (nicht befohlen): der Platz, an dem die Einheit stand. Entfernt sie
 /// sich bei der Verfolgung weiter als `LEASH`, gibt sie auf und kehrt zurück (units.rs).
 #[derive(Component)]

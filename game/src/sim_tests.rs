@@ -1610,6 +1610,51 @@ fn graber_digs_under_walls_and_surfaces() {
     assert!(crate::aliens::graber_count(4, 20) >= 1);
 }
 
+/// Ein selbst gewähltes Gebäudeziel wird aufgegeben, sobald eine feindliche Einheit in Reichweite
+/// ist: sonst schießen Panzer auf eine Fabrik, während Gegner sie zerlegen
+#[test]
+fn units_switch_from_buildings_to_attackers() {
+    use crate::units::auto_target;
+    let mut app = app();
+    app.add_systems(Update, (snapshot, auto_target).chain());
+    let tank = unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::new(0.0, 0.0, 0.0), 1.0);
+    app.world_mut().entity_mut(tank).insert((MoveTo(Vec3::new(60.0, 0.0, 0.0)), AttackMove));
+    let factory = app
+        .world_mut()
+        .spawn((Transform::from_translation(terrain::on_ground(Vec3::new(10.0, 0.0, 0.0))), ENEMY, Health { hp: 900.0, max: 900.0 }, Building { radius: 2.5 }, Structure(BuildingKind::Fabrik)))
+        .id();
+    app.update();
+    assert_eq!(app.world().get::<AttackTarget>(tank).map(|a| a.0), Some(factory), "nimmt die Fabrik");
+    let raider = unit(&mut app, ENEMY, UnitKind::Panzer, Vec3::new(-8.0, 0.0, 3.0), 1.0);
+    app.update();
+    app.update();
+    assert_eq!(app.world().get::<AttackTarget>(tank).map(|a| a.0), Some(raider), "bleibt an der Fabrik");
+    // ein befohlenes Ziel bleibt
+    app.world_mut().entity_mut(tank).remove::<AutoTarget>().insert(AttackTarget(factory));
+    app.update();
+    assert_eq!(app.world().get::<AttackTarget>(tank).map(|a| a.0), Some(factory), "Befehl übergangen");
+}
+
+/// Stehende Einheiten helfen Nachbarn, die gerade kämpfen, auch wenn der Gegner noch außerhalb
+/// ihrer eigenen Sicht ist
+#[test]
+fn idle_units_help_fighting_neighbours() {
+    use crate::units::auto_target;
+    let mut app = app();
+    app.add_systems(Update, (snapshot, auto_target).chain());
+    let front = unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::new(0.0, 0.0, 0.0), 1.0);
+    let back = unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::new(12.0, 0.0, 0.0), 1.0);
+    let held = unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::new(10.0, 0.0, 5.0), 1.0);
+    app.world_mut().entity_mut(held).insert(HoldPosition);
+    let raider = unit(&mut app, ENEMY, UnitKind::Panzer, Vec3::new(-14.0, 0.0, 0.0), 1.0);
+    app.update();
+    assert_eq!(app.world().get::<AttackTarget>(front).map(|a| a.0), Some(raider));
+    app.update();
+    assert_eq!(app.world().get::<AttackTarget>(back).map(|a| a.0), Some(raider), "hilft nicht");
+    assert!(app.world().get::<Leash>(back).is_some(), "ohne Leine verfolgt er beliebig weit");
+    assert!(app.world().get::<AttackTarget>(held).is_none(), "verlässt die gehaltene Stellung");
+}
+
 /// Hänger suchen (läuft nur auf Wunsch): eine Partie mit Wegsuche und Spielerangriffen; meldet
 /// Einheiten, die mit Fahr- oder Angriffsbefehl 10 s lang kaum vorankommen.
 /// `cargo test --release stuck_units_report -- --ignored --nocapture`
