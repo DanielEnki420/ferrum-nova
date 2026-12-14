@@ -317,7 +317,8 @@ pub fn placement_input(
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    ui_scale: Res<UiScale>,
+    // Auswahlkarten unten links zählen wie die Leisten: ein Klick darauf baut nichts
+    (ui_scale, cards): (Res<UiScale>, Query<&bevy::ui::RelativeCursorPosition, With<crate::hud::SelCard>>),
     kit: Res<ModelKit>,
     stock: Res<Stock>,
     mut placing: ResMut<Placing>,
@@ -385,7 +386,7 @@ pub fn placement_input(
     let (Ok(win), Ok((camera, cam_t))) = (window.single(), cam.single()) else { return };
     let point = win
         .cursor_position()
-        .filter(|c| !over_ui(win, *c, ui_scale.0))
+        .filter(|c| !cards.iter().any(|r| r.cursor_over()) && !over_ui(win, *c, ui_scale.0))
         .and_then(|c| ground_point(camera, cam_t, c));
 
     let mut site_list = collect_sites(&sites, &pioneers);
