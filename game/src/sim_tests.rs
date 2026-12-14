@@ -1957,3 +1957,90 @@ fn ranged_units_reach_building_targets() {
         assert!(hp < 600.0, "{kind:?} trifft das Gebäude nicht, steht bei ({:.1},{:.1})", p.x, p.z);
     }
 }
+
+/// Leistung im großen Gefecht: je Seite viele Einheiten mit Wegsuche, Zeit je System und Tick.
+/// `cargo test --release big_battle_timing -- --ignored --nocapture` (N=Einheiten je Seite)
+#[test]
+#[ignore]
+fn big_battle_timing() {
+    use crate::orders::{follow_orders, issue_group_move, Member};
+    use crate::units::{auto_target, combat, deaths, projectiles};
+    use crate::world::spawn_unit;
+    let n: usize = std::env::var("N").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+    // FAR=1: große Kolonie-Karte, beide Seiten starten an ihrem Rand (lange Wege wie bei einer Welle)
+    let far = std::env::var("FAR").is_ok_and(|v| v == "1");
+    if far {
+        set_map_scale(1.5);
+    }
+    let mut app = app();
+    let mut meshes = Assets::<Mesh>::default();
+    let mut mats = Assets::<StandardMaterial>::default();
+    let mut images = Assets::<Image>::default();
+    app.insert_resource(crate::fx::FxKit::new(&mut meshes, &mut mats, &mut images));
+    app.init_resource::<crate::nav::NavGrid>().init_resource::<crate::nav::PathQueue>();
+    spawn_hq(&mut app, PLAYER, player_hq());
+    spawn_hq(&mut app, ENEMY, enemy_hq());
+    let kinds = [UnitKind::Panzer, UnitKind::Panzer, UnitKind::Werfer, UnitKind::Bollwerk, UnitKind::Haubitze, UnitKind::Spaeher];
+    app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        let mut c = world.commands();
+        let k = if far { 0.85 } else { 0.35 };
+        for (team, base) in [(PLAYER, player_hq() * k), (ENEMY, enemy_hq() * k)] {
+            for i in 0..n {
+                let off = Vec3::new((i % 12) as f32 * 3.0 - 16.0, 0.0, (i / 12) as f32 * 3.0 - 10.0);
+                spawn_unit(&mut c, &kit, team, kinds[i % kinds.len()], base + off);
+            }
+        }
+    });
+    app.world_mut().flush();
+    for (team, goal) in [(PLAYER, enemy_hq()), (ENEMY, player_hq())] {
+        let mut q = app.world_mut().query::<(Entity, &Transform, &Team, &Unit, Has<Weapon>)>();
+        let ms: Vec<Member> = q
+            .iter(app.world())
+            .filter(|r| *r.2 == team)
+            .map(|(e, t, _, u, w)| Member { e, pos: t.translation, speed: u.speed, radius: u.radius, armed: w, harvester: false })
+            .collect();
+        let mut c = app.world_mut().commands();
+        issue_group_move(&mut c, &ms, goal, None, crate::orders::MoveKind::AttackMove, false);
+        app.world_mut().flush();
+    }
+    let world = app.world_mut();
+    let systems = [
+        ("snapshot", world.register_system(snapshot)),
+        ("update_grid", world.register_system(crate::nav::update_grid)),
+        ("auto_target", world.register_system(auto_target)),
+        ("combat", world.register_system(combat)),
+        ("follow_orders", world.register_system(follow_orders)),
+        ("plan_paths", world.register_system(crate::nav::plan_paths)),
+        ("movement", world.register_system(movement)),
+        ("separation", world.register_system(separation)),
+        ("projectiles", world.register_system(projectiles)),
+        ("deaths", world.register_system(deaths)),
+    ];
+    let mut spent = vec![std::time::Duration::ZERO; systems.len()];
+    let mut worst = vec![std::time::Duration::ZERO; systems.len()];
+    let ticks = 600;
+    let mut alive_mid = 0;
+    for tick in 0..ticks {
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(crate::sim::DT));
+        for (i, (_, id)) in systems.iter().enumerate() {
+            let t0 = std::time::Instant::now();
+            world.run_system(*id).unwrap();
+            let el = t0.elapsed();
+            spent[i] += el;
+            worst[i] = worst[i].max(el);
+        }
+        world.flush();
+        if tick == ticks / 2 {
+            alive_mid = world.query::<&Unit>().iter(world).count();
+        }
+    }
+    let total: std::time::Duration = spent.iter().sum();
+    println!("{n} Einheiten je Seite, {ticks} Ticks, Mitte noch {alive_mid} am Leben");
+    println!("gesamt {:.2} ms je Tick", total.as_secs_f64() * 1000.0 / ticks as f64);
+    let mut rows: Vec<_> = systems.iter().map(|s| s.0).zip(spent).zip(worst).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0 .1));
+    for ((name, d), w) in rows {
+        println!("  {name:<14} {:>7.3} ms, schlimmster Tick {:>7.2} ms", d.as_secs_f64() * 1000.0 / ticks as f64, w.as_secs_f64() * 1000.0);
+    }
+    set_map_scale(1.0);
+}
