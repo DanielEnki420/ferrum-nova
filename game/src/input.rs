@@ -380,7 +380,7 @@ pub fn mouse_commands(
     targets: Query<(Entity, &GlobalTransform, &Team, Option<&Unit>, Option<&Building>), (With<Health>, Without<Fogged>)>,
     nodes: Query<(Entity, &GlobalTransform), With<ResourceNode>>,
     (ids, mut outbox): (Query<&NetId>, ResMut<crate::net::cmd::Outbox>),
-    (mut sel_box, panel): (Query<(&mut Node, &mut Visibility), With<SelectionBox>>, Query<&RelativeCursorPosition, With<SelCard>>),
+    (mut sel_box, panel): (Query<(&mut Node, &mut Visibility), With<SelectionBox>>, Query<&RelativeCursorPosition, Or<(With<SelCard>, With<crate::hud::ClickShield>)>>),
     (ui_scale, walls): (Res<UiScale>, Query<(Entity, &Transform, &Team, &Structure), (Without<Unit>, Without<Construction>)>),
     mut placing: ResMut<crate::construction::Placing>,
     mut last_click: Local<(f64, Option<Entity>)>,
@@ -809,7 +809,7 @@ pub fn hover(
     drag: Res<DragState>,
     placing: Res<crate::construction::Placing>,
     ui_scale: Res<UiScale>,
-    panel: Query<&RelativeCursorPosition, With<SelCard>>,
+    panel: Query<&RelativeCursorPosition, Or<(With<SelCard>, With<crate::hud::ClickShield>)>>,
     mut current: Local<Option<SystemCursorIcon>>,
 ) {
     hover.0 = None;

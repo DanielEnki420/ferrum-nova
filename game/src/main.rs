@@ -157,7 +157,8 @@ fn main() {
                 input::draw_overlays,
                 input::draw_orders,
                 orders::draw_markers,
-                hud::build_buttons.run_if(frame::playing),
+                // wie die übrige Eingabe nicht unter dem Pausenmenü (im Duell läuft das Spiel dabei weiter)
+                hud::build_buttons.run_if(frame::playing).run_if(|p: Res<frame::Phase>| *p == frame::Phase::Playing),
                 frame::pause_keys.before(construction::placement_input),
                 (frame::frame_buttons, frame::update_frame, frame::duel_flow),
                 (save::save_game.after(frame::frame_buttons), research::research_panel.before(input::camera_control)),

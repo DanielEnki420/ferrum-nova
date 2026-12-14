@@ -47,6 +47,11 @@ pub struct SelectionPanel;
 #[derive(Component)]
 pub struct SelCard(pub Entity);
 
+/// Weitere Oberflächenteile über der Spielwelt (Bedienhinweis, „+N“): Klicks darauf gehen nicht
+/// in die Welt (wie bei den Auswahlkarten)
+#[derive(Component)]
+pub struct ClickShield;
+
 /// Lebensbalken einer Karte
 #[derive(Component)]
 pub struct SelCardBar(pub Entity);
@@ -210,6 +215,8 @@ pub fn setup_hud(mut commands: Commands) {
             ..default()
         },
         BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.6)),
+        ClickShield,
+        RelativeCursorPosition::default(),
         children![(label_col("", 12.0, Color::srgb(0.75, 0.82, 0.9)), SelectionText)],
     ));
 
@@ -555,7 +562,7 @@ pub fn update_selection_panel(
             ));
         }
         if list.len() > MAX_CARDS {
-            commands.spawn((ChildOf(panel_e), label(format!("+{}", list.len() - MAX_CARDS), 14.0)));
+            commands.spawn((ChildOf(panel_e), label(format!("+{}", list.len() - MAX_CARDS), 14.0), ClickShield, RelativeCursorPosition::default()));
         }
     }
     for (bar, mut node, mut bg) in &mut bars {
