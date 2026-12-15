@@ -2,6 +2,8 @@
 // 1996: kleines Bild mit harten Pixeln, feste 32-Farben-Palette mit geordnetem Dithering
 //       (Bayer 4x4), Röhren-Zeilen und dunkle Bildränder.
 // 2026 sparsam (params.w = 2): einfache Auflösung, weich hochgerechnet (Safari, ?spar=1).
+// 2026 mit begrenzter Pixeldichte (params.w = 3): nur weich hochgerechnet; dunkle Ränder und
+//       alle anderen Effekte zeichnet schon die Kamera.
 // 2000: 480 Zeilen, weich hochgerechnet, 16 Bit Farbtiefe (RGB565) mit feinem 4x4-Dithering,
 //       dadurch sichtbare Farbstufen; kaum dunkle Ränder.
 
@@ -73,6 +75,9 @@ fn fragment_2026(in: UiVertexOutput) -> vec4<f32> {
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    if params.w > 2.5 {
+        return vec4(textureSampleLevel(screen_tex, screen_sampler, in.uv, 0.0).rgb, 1.0);
+    }
     if params.w > 1.5 {
         return fragment_2026(in);
     }

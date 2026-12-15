@@ -78,6 +78,7 @@ fn main() {
         .add_plugins(UiMaterialPlugin::<era::RetroMaterial>::default())
         .insert_resource(era::Era::load())
         .insert_resource(era::LowMem(low_mem))
+        .insert_resource(era::MaxDensity(max_density()))
         .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
         .insert_resource(ClearColor(input::HAZE))
         .insert_resource(bevy::light::DirectionalLightShadowMap { size: if low_mem { 2048 } else { 4096 } })
@@ -230,5 +231,51 @@ fn low_memory_mode() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         false
+    }
+}
+
+/// Höchste Pixeldichte des 3D-Bilds (siehe `era::MaxDensity`): `?scharf=1` = volle Dichte,
+/// `?dichte=1.25` = eigener Wert (0,5 bis 4)
+fn max_density() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let search = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+        density_from_query(&search)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        era::MaxDensity::DEFAULT
+    }
+}
+
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+fn density_from_query(search: &str) -> f32 {
+    let mut out = era::MaxDensity::DEFAULT;
+    for kv in search.trim_start_matches('?').split('&') {
+        match kv.split_once('=') {
+            Some(("scharf", "1")) => out = f32::INFINITY,
+            Some(("dichte", v)) => {
+                if let Ok(d) = v.parse::<f32>() {
+                    out = d.clamp(0.5, 4.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::density_from_query;
+
+    #[test]
+    fn density_comes_from_the_address() {
+        assert_eq!(density_from_query(""), 1.5);
+        assert_eq!(density_from_query("?d=schwer&auto=1"), 1.5);
+        assert_eq!(density_from_query("?scharf=1"), f32::INFINITY);
+        assert_eq!(density_from_query("?auto=1&dichte=1.25"), 1.25);
+        assert_eq!(density_from_query("?dichte=9"), 4.0);
+        assert_eq!(density_from_query("?dichte=abc"), 1.5);
     }
 }
