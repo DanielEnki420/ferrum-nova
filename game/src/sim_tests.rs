@@ -1254,6 +1254,35 @@ fn patrol_turns_around_at_a_blocked_end() {
     assert!(back, "steht vor dem versperrten Endpunkt fest (am nächsten {near_b:.1} m), bei {}", pos_of(&app, tank));
 }
 
+/// Viele lange Umwege auf einmal: reicht das Budget eines Takts nicht, kommt die Suche im
+/// nächsten Takt dran, statt als abgeschnittener Weg „Ziel unerreichbar“ zu melden
+#[test]
+fn path_budget_never_truncates_routes() {
+    let mut app = app();
+    app.init_resource::<crate::nav::NavGrid>()
+        .init_resource::<crate::nav::PathQueue>()
+        .add_systems(Update, (snapshot, crate::nav::update_grid, crate::nav::plan_paths).chain());
+    // lange Mauer mit Lücke nur am Rand: jeder Weg ist ein großer Umweg
+    spawn_wall_line(&mut app, ENEMY, Vec3::new(0.0, 0.0, -60.0), Vec3::new(0.0, 0.0, 50.0));
+    app.update();
+    let goal = Vec3::new(30.0, 0.0, 30.0);
+    let crew: Vec<Entity> = (0..40).map(|i| unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::new(-30.0 - (i % 8) as f32 * 3.0, 0.0, -20.0 + (i / 8) as f32 * 3.0), 1.0)).collect();
+    {
+        let w = app.world_mut();
+        let mut q = w.resource_mut::<crate::nav::PathQueue>();
+        for e in &crew {
+            q.request(*e, goal);
+        }
+    }
+    for _ in 0..40 {
+        app.update();
+    }
+    for e in &crew {
+        let p = app.world().get::<crate::nav::Path>(*e).expect("kein Weg berechnet");
+        assert!(p.reached, "Weg abgeschnitten, endet bei {:?}", p.corners.last());
+    }
+}
+
 /// Ein Ziel hinter einer geschlossenen Mauer: die Einheit im Angriffsmarsch nimmt ein Mauerstück ins Visier
 #[test]
 fn attack_move_breaches_closed_wall() {
@@ -2194,7 +2223,8 @@ fn ranged_units_reach_building_targets() {
 }
 
 /// Leistung im großen Gefecht: je Seite viele Einheiten mit Wegsuche, Zeit je System und Tick.
-/// `cargo test --release big_battle_timing -- --ignored --nocapture` (N=Einheiten je Seite)
+/// `cargo test big_battle_timing -- --ignored --nocapture` (N=Einheiten je Seite, FAR=1 große Karte,
+/// SCALE=2.0 noch größer)
 #[test]
 #[ignore]
 fn big_battle_timing() {
@@ -2205,7 +2235,7 @@ fn big_battle_timing() {
     // FAR=1: große Kolonie-Karte, beide Seiten starten an ihrem Rand (lange Wege wie bei einer Welle)
     let far = std::env::var("FAR").is_ok_and(|v| v == "1");
     if far {
-        set_map_scale(1.5);
+        set_map_scale(std::env::var("SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5));
     }
     let mut app = app();
     let mut meshes = Assets::<Mesh>::default();
@@ -2213,8 +2243,10 @@ fn big_battle_timing() {
     let mut images = Assets::<Image>::default();
     app.insert_resource(crate::fx::FxKit::new(&mut meshes, &mut mats, &mut images));
     app.init_resource::<crate::nav::NavGrid>().init_resource::<crate::nav::PathQueue>();
+    app.insert_resource(Stock([[2000, 1000], [2000, 1000]]));
     spawn_hq(&mut app, PLAYER, player_hq());
     spawn_hq(&mut app, ENEMY, enemy_hq());
+    spawn_fields(&mut app);
     let kinds = [UnitKind::Panzer, UnitKind::Panzer, UnitKind::Werfer, UnitKind::Bollwerk, UnitKind::Haubitze, UnitKind::Spaeher];
     app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
         let mut c = world.commands();
@@ -2242,6 +2274,8 @@ fn big_battle_timing() {
     let systems = [
         ("snapshot", world.register_system(snapshot)),
         ("update_grid", world.register_system(crate::nav::update_grid)),
+        ("enemy_ai", world.register_system(crate::ai::enemy_ai)),
+        ("ai_tactics", world.register_system(crate::ai::ai_tactics)),
         ("auto_target", world.register_system(auto_target)),
         ("combat", world.register_system(combat)),
         ("follow_orders", world.register_system(follow_orders)),

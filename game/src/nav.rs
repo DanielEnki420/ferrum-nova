@@ -27,7 +27,7 @@ const MAX_SLOPE_NORMAL_Y: f32 = 0.76;
 /// Aufschlag je Zelle, in der eine feindliche Mauer steht (Durchbruchssuche)
 const WALL_COST: f32 = 20.0;
 /// Untersuchte Knoten pro Frame für alle Wegsuchen zusammen
-const NODE_BUDGET: i32 = 40_000;
+const NODE_BUDGET: i32 = 20_000;
 /// So weit um eine Mauer herum gelten Zellen als "Mauer im Weg"
 const WALL_REACH: f32 = 2.2;
 
@@ -210,6 +210,16 @@ impl NavGrid {
     }
 
     /// Nächste befahrbare Zelle um `p` (bis 8 m)
+    /// Hat die Zelle eine befahrbare Nachbarzelle (auch schräg)?
+    fn free_neighbour(&self, field: &[f32], need: f32, i: usize) -> bool {
+        let n = grid_n() as i32;
+        let (x, z) = ((i % grid_n()) as i32, (i / grid_n()) as i32);
+        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).any(|(dx, dz)| {
+            let (nx, nz) = (x + dx, z + dz);
+            (dx, dz) != (0, 0) && nx >= 0 && nz >= 0 && nx < n && nz < n && field[(nz * n + nx) as usize] >= need
+        })
+    }
+
     fn nearest_free(&self, field: &[f32], need: f32, p: Vec3) -> Option<usize> {
         let (cx, cz) = cell_of(p);
         let mut best: Option<(usize, i32)> = None;
@@ -295,7 +305,12 @@ impl NavGrid {
             return Some(Route { corners: vec![to], reached: true, wall: None });
         }
         let start = if field[idx(from)] >= need { idx(from) } else { self.nearest_free(field, need, from)? };
-        let goal = idx(to);
+        // Ziel tief in einem Gebäude (keine freie Nachbarzelle, z. B. die Mitte des HQ beim
+        // Angriffsmarsch): erreichbar ist es nie, und die Suche würde erst nach der ganzen Karte
+        // aufgeben. Also gleich die nächste freie Zelle davor ansteuern; der Weg bleibt „nicht erreicht“.
+        let exact = idx(to);
+        let sealed = field[exact] < need && !self.free_neighbour(field, need, exact);
+        let goal = if sealed { self.nearest_free(field, need, to).unwrap_or(exact) } else { exact };
 
         s.generation = s.generation.wrapping_add(1).max(1);
         let stamp_id = s.generation;
@@ -315,7 +330,7 @@ impl NavGrid {
             s.closed[cur] = stamp_id;
             *budget -= 1;
             if cur == goal {
-                reached = true;
+                reached = !sealed;
                 best = (cur, 0.0);
                 break;
             }
@@ -474,9 +489,18 @@ pub fn plan_paths(
         let Some((e, goal)) = queue.queue.pop_front() else { break };
         queue.queued.remove(&e);
         let Ok((t, u, team, armed, amove, atk)) = units.get(e) else { continue };
+        let full = budget == NODE_BUDGET;
         let Some(route) = grid.find(s, *team, u.radius, t.translation, goal, false, &mut budget) else {
             continue;
         };
+        // Budget mitten in der Suche aufgebraucht: der Teilweg sähe aus wie „Ziel unerreichbar“,
+        // und die Einheit bliebe an seinem Ende stehen. Also im nächsten Takt mit vollem Budget
+        // von vorn. Nur wer schon das volle Budget hatte, behält den Teilweg (sonst nie fertig).
+        if !route.reached && budget <= 0 && !full {
+            queue.queued.insert(e);
+            queue.queue.push_front((e, goal));
+            break;
+        }
         // Ziel hinter Mauern: bewaffnete Einheiten im Angriff brechen durch
         let attacking = amove || atk.is_some_and(|a| !walls.contains(a.0));
         if !route.reached
@@ -534,6 +558,22 @@ mod tests {
             assert!(g.line_clear(PLAYER, 1.4, a, *c, false));
             a = *c;
         }
+    }
+
+    #[test]
+    fn goal_inside_a_building_is_cheap_and_unreached() {
+        // Angriffsmarsch auf die Mitte des HQ: der Weg endet am Rand, ohne die ganze Karte abzusuchen
+        let mut g = NavGrid::default();
+        let hq = Vec3::new(30.0, 0.0, -30.0);
+        g.rebuild(&[Obstacle { pos: hq, radius: 4.8, team: ENEMY, entity: Entity::from_raw_u32(1).expect("Entity"), kind: ObstacleKind::Building }]);
+        let mut s = Search::default();
+        let mut budget = 100_000;
+        let r = g.find(&mut s, PLAYER, 1.4, Vec3::new(-30.0, 0.0, 30.0), hq, false, &mut budget).expect("Weg");
+        let used = 100_000 - budget;
+        assert!(!r.reached, "die Mitte eines Gebäudes ist nicht erreichbar");
+        let end = *r.corners.last().unwrap();
+        assert!(flat(end).distance(flat(hq)) < 4.8 + 3.0, "Weg endet nicht am Gebäude: {end}");
+        assert!(used < 5_000, "{used} Knoten für ein Ziel im Gebäude");
     }
 
     #[test]
