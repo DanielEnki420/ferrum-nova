@@ -493,11 +493,12 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Sammler arbeiten schlauer: kurze Wege zur Abladestelle, verteilen sich auf die Felder, fliehen vor Angreifern.",
-    "Pionier: Rechtsklick auf ein eigenes Gebäude schickt ihn hin, dort repariert er oder baut schneller.",
-    "Radar: Beim Platzieren zeigt ein Kreis, wie weit es später blickt.",
-    "Graber: heller und mit Erdfontäne beim Auftauchen, auch in der Finsternis gut zu sehen.",
-    "Bauleiste in zwei Reihen: alle Knöpfe passen auch auf kleine Bildschirme.",
+    "Baustellen: anklicken und mit Entf abbrechen (volle Erstattung) oder versetzen.",
+    "Sammler hängen nicht mehr am HQ fest und weichen bei Angriffen zu einem sicheren Feld aus.",
+    "Gefecht: Einheiten wechseln sinnvoller das Ziel und helfen angegriffenen Nachbarn.",
+    "Patrouillen kehren auch um, wenn ihr Endpunkt versperrt ist.",
+    "Duell: Fehler behoben, durch die beide Spiele auseinanderlaufen konnten.",
+    "Laden: fehlende Klänge und Texturen werden neu angefordert, der Download ist kleiner.",
 ];
 #[derive(Component)]
 pub struct DiffHint;
