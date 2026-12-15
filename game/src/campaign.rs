@@ -154,7 +154,7 @@ pub static MISSIONS: [Mission; 4] = [
         player_extra: &[(U::Spaeher, 1), (U::Werfer, 1)],
         enemy_extra: &[(U::Panzer, 2), (U::Werfer, 2), (U::Bollwerk, 1)],
         enemy_structures: &[
-            (B::Raketenturm, 33.0, -38.0, false),
+            (B::Raketenturm, 31.5, -39.5, false),
             (B::Raketenturm, 38.0, -31.0, false),
             (B::Geschuetzturm, 30.0, -31.0, false),
             (B::Geschuetzturm, 36.0, -26.0, false),
@@ -221,19 +221,9 @@ pub fn setup_mission(mut commands: Commands, cfg: Res<MatchConfig>, kit: Res<Mod
         units: [m.units.to_vec(), m.enemy_units.to_vec()],
         buildings: [m.buildings.to_vec(), m.enemy_buildings.to_vec()],
     });
-    for (team, extra, base, dir) in [
-        (PLAYER, m.player_extra, player_hq(), Vec3::new(1.0, 0.0, -1.0)),
-        (ENEMY, m.enemy_extra, enemy_hq(), Vec3::new(-1.0, 0.0, 1.0)),
-    ] {
-        let mut i = 0;
-        for (kind, n) in extra {
-            for _ in 0..*n {
-                // in einer Reihe vor dem HQ, hinter der Startarmee
-                let side = Vec3::new(dir.z, 0.0, -dir.x);
-                let pos = base + dir * 13.0 + side * (i as f32 - 2.0) * 3.0;
-                crate::world::spawn_unit(&mut commands, &kit, team, *kind, pos);
-                i += 1;
-            }
+    for team in [PLAYER, ENEMY] {
+        for (kind, pos) in extra_slots(m, team) {
+            crate::world::spawn_unit(&mut commands, &kit, team, kind, pos);
         }
     }
     for (kind, x, z, objective) in m.enemy_structures {
@@ -242,6 +232,43 @@ pub fn setup_mission(mut commands: Commands, cfg: Res<MatchConfig>, kit: Res<Mod
             commands.entity(e).insert(Objective);
         }
     }
+}
+
+/// Abstand zwischen zwei Einheiten beim Aufstellen
+const SLOT_GAP: f32 = 3.0;
+/// Abstand einer Einheit vom Rand eines Gebäudes (größter Einheitenradius plus Luft)
+const UNIT_CLEAR: f32 = 2.6;
+
+/// Plätze der zusätzlichen Starteinheiten: in Reihen vor dem HQ, hinter der Startarmee, frei von
+/// den vorgebauten Stellungen der Mission und von anderen Einheiten
+pub fn extra_slots(m: &Mission, team: Team) -> Vec<(UnitKind, Vec3)> {
+    let (extra, base, dir) = if team == PLAYER {
+        (m.player_extra, player_hq(), Vec3::new(1.0, 0.0, -1.0).normalize())
+    } else {
+        (m.enemy_extra, enemy_hq(), Vec3::new(-1.0, 0.0, 1.0).normalize())
+    };
+    let side = Vec3::new(dir.z, 0.0, -dir.x);
+    let structures: Vec<(Vec3, f32)> =
+        if team == ENEMY { m.enemy_structures.iter().map(|(k, x, z, _)| (Vec3::new(*x, 0.0, *z), k.radius())).collect() } else { Vec::new() };
+    let mut taken: Vec<Vec3> = crate::world::start_slots(team).into_iter().map(|s| s.1).collect();
+    let mut out = Vec::new();
+    for (kind, n) in extra {
+        for _ in 0..*n {
+            // Reihen nach hinten, je Reihe von der Mitte nach außen
+            let spot = (0..6)
+                .flat_map(|row| [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0].map(|col| base + dir * (18.0 + row as f32 * SLOT_GAP) + side * col * SLOT_GAP))
+                .find(|p| {
+                    taken.iter().all(|t| t.distance(*p) >= SLOT_GAP)
+                        && structures.iter().all(|(s, r)| s.distance(*p) >= r + UNIT_CLEAR)
+                        && p.x.abs() < map_half() - 4.0
+                        && p.z.abs() < map_half() - 4.0
+                })
+                .expect("kein freier Platz für Starteinheiten");
+            taken.push(spot);
+            out.push((*kind, spot));
+        }
+    }
+    out
 }
 
 /// Nicht freigeschaltete Bau-Knöpfe ausblenden und angefangene Platzierungen verwerfen
@@ -411,6 +438,30 @@ mod tests {
         }
         // Relaismission hat Ziele
         assert!(MISSIONS[2].enemy_structures.iter().filter(|s| s.3).count() == 3);
+    }
+
+    #[test]
+    fn start_units_stand_clear_of_mission_structures() {
+        for m in &MISSIONS {
+            for team in [PLAYER, ENEMY] {
+                let units: Vec<Vec3> = crate::world::start_slots(team).into_iter().chain(extra_slots(m, team)).map(|s| s.1).collect();
+                let extra: usize = if team == PLAYER { m.player_extra } else { m.enemy_extra }.iter().map(|e| e.1 as usize).sum();
+                assert_eq!(units.len(), 5 + extra);
+                for (i, a) in units.iter().enumerate() {
+                    for b in &units[i + 1..] {
+                        assert!(a.distance(*b) >= 2.7, "{}: Einheiten übereinander bei {a} und {b}", m.title);
+                    }
+                    let hq = if team == PLAYER { player_hq() } else { enemy_hq() };
+                    assert!(a.distance(hq) > 4.8 + 2.0, "{}: Einheit im HQ bei {a}", m.title);
+                    if team == ENEMY {
+                        for (k, x, z, _) in m.enemy_structures {
+                            let s = Vec3::new(*x, 0.0, *z);
+                            assert!(a.distance(s) >= k.radius() + 2.0, "{}: Einheit bei {a} steht in {k:?} bei {s}", m.title);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

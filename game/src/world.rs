@@ -241,20 +241,30 @@ pub fn spawn_start_forces(commands: &mut Commands, kit: &ModelKit, vaar: bool) {
     if vaar {
         spawn_hq(commands, kit, ENEMY, enemy_hq());
     }
+    for team in [PLAYER, ENEMY] {
+        if team == ENEMY && !vaar {
+            continue;
+        }
+        for (kind, pos) in start_slots(team) {
+            spawn_unit(commands, kit, team, kind, pos);
+        }
+    }
+}
+
+/// Startarmee eines Teams: zwei Sammler und drei Panzer vor dem HQ
+pub fn start_slots(team: Team) -> Vec<(UnitKind, Vec3)> {
+    // der Gegner spiegelt die Aufstellung des Spielers
+    let (base, s) = if team == PLAYER { (player_hq(), 1.0) } else { (enemy_hq(), -1.0) };
+    let mut slots = Vec::new();
     for i in 0..2 {
         let o = i as f32 * 2.8;
-        spawn_unit(commands, kit, PLAYER, UnitKind::Sammler, player_hq() + Vec3::new(7.0 + o, 0.0, -7.0));
-        if vaar {
-            spawn_unit(commands, kit, ENEMY, UnitKind::Sammler, enemy_hq() + Vec3::new(-7.0 - o, 0.0, 7.0));
-        }
+        slots.push((UnitKind::Sammler, base + Vec3::new(7.0 + o, 0.0, -7.0) * s));
     }
     for i in 0..3 {
         let o = i as f32 * 2.8;
-        spawn_unit(commands, kit, PLAYER, UnitKind::Panzer, player_hq() + Vec3::new(9.0 + o, 0.0, -1.0));
-        if vaar {
-            spawn_unit(commands, kit, ENEMY, UnitKind::Panzer, enemy_hq() + Vec3::new(-9.0 - o, 0.0, 1.0));
-        }
+        slots.push((UnitKind::Panzer, base + Vec3::new(9.0 + o, 0.0, -1.0) * s));
     }
+    slots
 }
 
 pub fn spawn_unit(commands: &mut Commands, kit: &ModelKit, team: Team, kind: UnitKind, pos: Vec3) -> Entity {

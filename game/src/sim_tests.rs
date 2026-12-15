@@ -499,6 +499,90 @@ fn ai_counters_what_it_sees() {
     assert_eq!(choose_unit(&no_scouts, &arty, 0, false), UnitKind::Spaeher, "gegen Artillerie");
 }
 
+/// Viele Sammler auf einem Feld: wer nicht nah genug herankommt, weil andere davor stehen,
+/// baut trotzdem ab, statt für immer vor dem Feld zu warten
+#[test]
+fn crowded_field_does_not_stall_harvesters() {
+    let mut app = nav_app();
+    app.add_systems(Update, harvest.after(separation));
+    app.insert_resource(Stock([[0, 0], [0, 0]]));
+    spawn_hq(&mut app, PLAYER, Vec3::new(-20.0, 0.0, 0.0));
+    let field = Vec3::new(10.0, 0.0, 0.0);
+    let node = app
+        .world_mut()
+        .spawn((Transform::from_translation(terrain::on_ground(field)), ResourceNode { kind: ResKind::Ferrit, amount: 100_000, max: 100_000 }))
+        .id();
+    let crew: Vec<Entity> = (0..12)
+        .map(|i| {
+            let e = unit(&mut app, PLAYER, UnitKind::Sammler, Vec3::new(-8.0, 0.0, i as f32 * 3.0 - 16.5), 1.0);
+            let mut h = app.world_mut().get_mut::<Harvester>(e).unwrap();
+            h.node = Some(node);
+            h.state = HarvestState::ToNode;
+            e
+        })
+        .collect();
+    let mut loaded = vec![false; crew.len()];
+    for _ in 0..900 {
+        app.update();
+        for (i, e) in crew.iter().enumerate() {
+            let h = app.world().get::<Harvester>(*e).unwrap();
+            if h.cargo > 0 || matches!(h.state, HarvestState::Mining(_)) {
+                loaded[i] = true;
+            }
+        }
+    }
+    let stuck: Vec<String> = crew
+        .iter()
+        .zip(&loaded)
+        .filter(|(_, l)| !**l)
+        .map(|(e, _)| format!("{:.1} m vor dem Feld", flat(pos_of(&app, *e)).distance(field)))
+        .collect();
+    assert!(stuck.is_empty(), "Sammler kommen nie zum Abbauen: {stuck:?}");
+}
+
+/// Jedes Feld der Karte ist nah genug anfahrbar, dass ein Sammler dort abbauen kann
+#[test]
+fn every_field_can_be_mined() {
+    // nur die kleine Karte: der Kartenmaßstab gilt für alle parallel laufenden Tests
+    // (mittel und groß einzeln geprüft, ebenfalls frei)
+    {
+        let scale = 1.0;
+        let mut app = nav_app();
+        app.add_systems(Update, harvest.after(separation));
+        app.insert_resource(Stock([[0, 0], [0, 0]]));
+        spawn_hq(&mut app, PLAYER, player_hq());
+        spawn_hq(&mut app, ENEMY, enemy_hq());
+        let mut crew = Vec::new();
+        for (i, (pos, kind, _)) in fields().enumerate() {
+            let node = app
+                .world_mut()
+                .spawn((Transform::from_translation(terrain::on_ground(pos)), ResourceNode { kind, amount: 100_000, max: 100_000 }))
+                .id();
+            // vom näheren HQ aus losfahren, nebeneinander aufgereiht
+            let (team, hq) = if pos.distance(player_hq()) < pos.distance(enemy_hq()) { (PLAYER, player_hq()) } else { (ENEMY, enemy_hq()) };
+            let start = hq + (pos - hq).normalize() * 9.0 + Vec3::new(0.0, 0.0, (i % 3) as f32 * 0.5);
+            let e = unit(&mut app, team, UnitKind::Sammler, start, 1.0);
+            let mut h = app.world_mut().get_mut::<Harvester>(e).unwrap();
+            h.node = Some(node);
+            h.state = HarvestState::ToNode;
+            crew.push((e, pos, false));
+        }
+        for _ in 0..(1500.0 * scale) as usize {
+            app.update();
+            for (e, _, ok) in &mut crew {
+                let h = app.world().get::<Harvester>(*e).unwrap();
+                *ok |= h.cargo > 0 || matches!(h.state, HarvestState::Mining(_));
+            }
+        }
+        let stuck: Vec<String> = crew
+            .iter()
+            .filter(|c| !c.2)
+            .map(|(e, f, _)| format!("Feld {f}: Sammler {:.1} m davor", flat(pos_of(&app, *e)).distance(flat(*f))))
+            .collect();
+        assert!(stuck.is_empty(), "Karte x{scale}: {stuck:?}");
+    }
+}
+
 /// Sammler fliehen vor bewaffneten Gegnern zur Abladestelle
 #[test]
 fn harvester_flees_from_attackers() {
@@ -943,6 +1027,32 @@ fn patrol_goes_back_and_forth() {
     }
     assert!(at_b && back_at_a, "Patrouille pendelt nicht (Ziel {at_b}, zurück {back_at_a})");
     assert!(app.world().get::<AttackMove>(tank).is_some(), "Patrouille greift unterwegs nicht an");
+}
+
+/// Shift+Alt+Rechtsklick: die Patrouille aus der Befehlsschlange pendelt zwischen dem vorigen
+/// Ziel und ihrem Punkt, statt nur einmal im Angriffsmarsch hinzufahren
+#[test]
+fn queued_patrol_patrols() {
+    let mut app = app();
+    app.add_systems(Update, (snapshot, follow_orders, movement).chain());
+    let tank = unit(&mut app, PLAYER, UnitKind::Panzer, Vec3::ZERO, 1.0);
+    let a = Vec3::new(12.0, 0.0, 0.0);
+    let b = Vec3::new(12.0, 0.0, 14.0);
+    let m = member(&app, tank);
+    order(&mut app, |c| {
+        issue_group_move(c, &[m], a, None, MoveKind::Move, false);
+        issue_group_move(c, &[m], b, None, MoveKind::Patrol, true);
+    });
+    let (mut at_b, mut back_at_a) = (false, false);
+    for _ in 0..300 {
+        app.update();
+        let p = flat(pos_of(&app, tank));
+        at_b |= p.distance(b) < 1.5;
+        back_at_a |= at_b && p.distance(a) < 1.5;
+    }
+    assert!(at_b && back_at_a, "Patrouille aus der Schlange pendelt nicht (Ziel {at_b}, zurück {back_at_a})");
+    let p = app.world().get::<Patrol>(tank).expect("keine Patrouille");
+    assert!(flat(p.a).distance(a) < 1.5 || flat(p.b).distance(a) < 1.5, "pendelt nicht ab dem vorigen Ziel: {p:?}");
 }
 
 /// Stellung halten: kein Nachfahren auf Gegner außer Reichweite; ohne Halten fährt die Einheit hin

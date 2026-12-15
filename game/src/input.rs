@@ -941,8 +941,12 @@ pub fn draw_orders(
             from = to;
         }
         if let Some(w) = wp {
-            for (p, attack, _) in &w.0 {
-                let kind = if *attack { MarkerKind::AttackMove } else { MarkerKind::Move };
+            for (p, kind, _) in &w.0 {
+                let kind = match kind {
+                    MoveKind::Move => MarkerKind::Move,
+                    MoveKind::AttackMove => MarkerKind::AttackMove,
+                    MoveKind::Patrol => MarkerKind::Patrol,
+                };
                 let to = lift(*p);
                 gizmos.line(from, to, kind.color().with_alpha(0.5));
                 ring(&mut gizmos, to, 0.4, kind.color().with_alpha(0.7));

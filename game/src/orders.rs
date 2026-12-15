@@ -9,9 +9,10 @@
 use crate::components::*;
 use bevy::prelude::*;
 
-/// Weitere Ziele nach dem laufenden Marschbefehl: (Ziel, als Angriffsmarsch, Blickrichtung)
+/// Weitere Ziele nach dem laufenden Marschbefehl: (Ziel, Befehlsart, Blickrichtung).
+/// Eine Patrouille pendelt endlos und beendet die Schlange.
 #[derive(Component, Default, Debug)]
-pub struct Waypoints(pub Vec<(Vec3, bool, Option<f32>)>);
+pub struct Waypoints(pub Vec<(Vec3, MoveKind, Option<f32>)>);
 
 /// Pendelt zwischen `a` und `b` (Angriffsmarsch), fährt gerade nach `b`
 #[derive(Component, Debug)]
@@ -245,7 +246,7 @@ pub fn issue_group_move(c: &mut Commands, members: &[Member], target: Vec3, line
         let mut ec = c.entity(m.e);
         if queue {
             // an die Schlange anhängen; ohne laufenden Befehl wird sie sofort abgearbeitet
-            ec.entry::<Waypoints>().or_default().and_modify(move |mut w| w.0.push((goal, kind != MoveKind::Move, Some(heading))));
+            ec.entry::<Waypoints>().or_default().and_modify(move |mut w| w.0.push((goal, kind, Some(heading))));
             continue;
         }
         clear_orders(&mut ec);
@@ -292,13 +293,20 @@ pub fn follow_orders(
                 commands.entity(e).remove::<Waypoints>();
                 continue;
             }
-            let (goal, attack, face) = wp.0.remove(0);
+            let (goal, kind, face) = wp.0.remove(0);
             let mut ec = commands.entity(e);
-            ec.insert(MoveTo(goal)).remove::<HoldPosition>();
-            if attack {
-                ec.insert(AttackMove);
-            } else {
-                ec.remove::<AttackMove>();
+            ec.insert(MoveTo(goal)).remove::<(HoldPosition, Patrol)>();
+            match kind {
+                MoveKind::Move => {
+                    ec.remove::<AttackMove>();
+                }
+                MoveKind::AttackMove => {
+                    ec.insert(AttackMove);
+                }
+                MoveKind::Patrol => {
+                    // vom erreichten Punkt aus pendeln; danach kommt nichts mehr
+                    ec.insert((AttackMove, Patrol { a: flat(t.translation), b: goal })).remove::<Waypoints>();
+                }
             }
             if let Some(h) = face {
                 ec.insert(FaceOnArrival(h));
