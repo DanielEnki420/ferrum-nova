@@ -2,18 +2,20 @@
 
 [![Ferrum Nova im Browser: eigene Basis mit HQ, Panzern und Sammler zwischen Ferrit-Kristallen und einer Plasma-Quelle](docs/screenshot.jpg)](https://danielenki420.github.io/ferrum-nova/)
 
-**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.4.3 · [MIT-Lizenz](LICENSE)
+**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.4.4 · [MIT-Lizenz](LICENSE)
 
 Ein eigenes Echtzeitstrategie-Spiel in **Rust + Bevy 0.20**. Es läuft als WebAssembly im Browser und ist in eine **Astro**-Website eingebettet. Aus demselben Code lässt sich auch eine Desktop-Version bauen.
 
 **Eine Hommage an Thandor.** Ferrum Nova ist eine Verbeugung vor *Thandor – Die Invasion*, dem Echtzeitstrategie-Spiel des Hannoveraner Studios Innonics aus dem Jahr 2000 (Vertrieb: JoWooD). Von dort stammt die Lust auf schwere Fahrzeuge, Basisbau und Gefechte auf einer fremden Welt. Ferrum Nova ist aber kein Nachbau: Welt, Geschichte, Einheiten, Grafik und Klänge sind eigenständig entstanden. Name und Inhalte von Thandor gehören ihren Rechteinhabern.
 
-## Jetzt spielen (Version 0.4.3)
+## Jetzt spielen (Version 0.4.4)
 
 - **Im Browser gegen VAAR:** https://danielenki420.github.io/ferrum-nova/. Läuft direkt, ohne Installation und Anmeldung. Am besten in einem aktuellen Chrome, Edge oder Firefox am Desktop. In Safari schaltet sich ein Speichersparmodus ein (3D-Bild in einfacher Auflösung), weil Safari die Seite sonst bei großen Gefechten neu lädt.
 - **Duell 1 gegen 1:** Auf der Testversion bei Cloudflare mit Einladungslink. Sie ist passwortgeschützt, das Passwort gibt es auf Anfrage. „Duell erstellen“ auf GitHub Pages leitet dorthin weiter.
 
 Neu in 0.4: der **Pionier**, der fern der Basis bauen lässt, Baustellen beschleunigt und Gebäude repariert, das **Radar**, das weit in den Nebel blickt, und der **Graber**, ein Alien, das sich unter Mauern hindurchgräbt. Die Aliens richten sich jetzt nach dem Schwierigkeitsgrad, ihre Nester wachsen langsamer.
+
+Neu in 0.4.4: Auf Retina-Bildschirmen rendert das 3D-Bild mit Pixeldichte 1,5 statt 2. Das Bild wird dadurch deutlich flüssiger (gut 55 % mehr Bilder pro Sekunde, wenn die Grafikkarte bremst), die Oberfläche bleibt gestochen scharf. Mit `?scharf=1` in der Adresse gibt es die volle Dichte. Dazu ein Sicherheitsupdate für die Website.
 
 Neu in 0.4.3: schnellere Wegsuche in großen Gefechten (weniger Ruckler), und Einheiten bleiben nicht mehr auf halber Strecke stehen, wenn viele gleichzeitig einen Weg suchen. Mit Shift+Alt+Rechtsklick lässt sich eine Patrouille an die Befehlsschlange hängen. In Mission 4 stehen VAARs Starteinheiten nicht mehr in ihren Türmen.
 
@@ -186,6 +188,8 @@ Danach kennt das Pages-Projekt die Klasse über die Bindung in `web/wrangler.tom
 **Einschränkungen (v1):** Kein Wiederverbinden nach einem Abbruch. Ein Hintergrund-Tab hält die eigene Simulation an, dann wartet auch der Mitspieler. Duelle gibt es nur im Browser, nicht in der Desktop-Version.
 
 ## Mögliche nächste Schritte
+
+Stand, Prüfungen, Veröffentlichen und offene Punkte zum Wiedereinstieg: [docs/stand-2026-12.md](docs/stand-2026-12.md).
 
 - Baukasten aus Chassis und Waffe
 - KI, die selbst Pioniere und Radar nutzt
