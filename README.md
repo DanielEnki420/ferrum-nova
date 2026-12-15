@@ -2,18 +2,20 @@
 
 [![Ferrum Nova im Browser: eigene Basis mit HQ, Panzern und Sammler zwischen Ferrit-Kristallen und einer Plasma-Quelle](docs/screenshot.jpg)](https://danielenki420.github.io/ferrum-nova/)
 
-**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.4.2 · [MIT-Lizenz](LICENSE)
+**[Jetzt im Browser spielen](https://danielenki420.github.io/ferrum-nova/)** · Version 0.4.3 · [MIT-Lizenz](LICENSE)
 
 Ein eigenes Echtzeitstrategie-Spiel in **Rust + Bevy 0.20**. Es läuft als WebAssembly im Browser und ist in eine **Astro**-Website eingebettet. Aus demselben Code lässt sich auch eine Desktop-Version bauen.
 
 **Eine Hommage an Thandor.** Ferrum Nova ist eine Verbeugung vor *Thandor – Die Invasion*, dem Echtzeitstrategie-Spiel des Hannoveraner Studios Innonics aus dem Jahr 2000 (Vertrieb: JoWooD). Von dort stammt die Lust auf schwere Fahrzeuge, Basisbau und Gefechte auf einer fremden Welt. Ferrum Nova ist aber kein Nachbau: Welt, Geschichte, Einheiten, Grafik und Klänge sind eigenständig entstanden. Name und Inhalte von Thandor gehören ihren Rechteinhabern.
 
-## Jetzt spielen (Version 0.4.2)
+## Jetzt spielen (Version 0.4.3)
 
 - **Im Browser gegen VAAR:** https://danielenki420.github.io/ferrum-nova/. Läuft direkt, ohne Installation und Anmeldung. Am besten in einem aktuellen Chrome, Edge oder Firefox am Desktop. In Safari schaltet sich ein Speichersparmodus ein (3D-Bild in einfacher Auflösung), weil Safari die Seite sonst bei großen Gefechten neu lädt.
 - **Duell 1 gegen 1:** Auf der Testversion bei Cloudflare mit Einladungslink. Sie ist passwortgeschützt, das Passwort gibt es auf Anfrage. „Duell erstellen“ auf GitHub Pages leitet dorthin weiter.
 
 Neu in 0.4: der **Pionier**, der fern der Basis bauen lässt, Baustellen beschleunigt und Gebäude repariert, das **Radar**, das weit in den Nebel blickt, und der **Graber**, ein Alien, das sich unter Mauern hindurchgräbt. Die Aliens richten sich jetzt nach dem Schwierigkeitsgrad, ihre Nester wachsen langsamer.
+
+Neu in 0.4.3: schnellere Wegsuche in großen Gefechten (weniger Ruckler), und Einheiten bleiben nicht mehr auf halber Strecke stehen, wenn viele gleichzeitig einen Weg suchen. Mit Shift+Alt+Rechtsklick lässt sich eine Patrouille an die Befehlsschlange hängen. In Mission 4 stehen VAARs Starteinheiten nicht mehr in ihren Türmen.
 
 Neu in 0.4.2: Baustellen lassen sich anklicken, mit voller Erstattung abbrechen und versetzen. Sammler hängen nicht mehr am HQ fest und weichen bei Angriffen auf die Basis zu einem sicheren Feld aus. Einheiten wechseln im Gefecht sinnvoller das Ziel, helfen angegriffenen Nachbarn, und Patrouillen kehren auch vor versperrten Punkten um. Im Duell sind viele Fehler behoben, durch die beide Spiele auseinanderlaufen konnten. Fehlende Klänge und Texturen werden neu angefordert, und der Download ist kleiner.
 

@@ -493,12 +493,10 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Baustellen: anklicken und mit Entf abbrechen (volle Erstattung) oder versetzen.",
-    "Sammler hängen nicht mehr am HQ fest und weichen bei Angriffen zu einem sicheren Feld aus.",
-    "Gefecht: Einheiten wechseln sinnvoller das Ziel und helfen angegriffenen Nachbarn.",
-    "Patrouillen kehren auch um, wenn ihr Endpunkt versperrt ist.",
-    "Duell: Fehler behoben, durch die beide Spiele auseinanderlaufen konnten.",
-    "Laden: fehlende Klänge und Texturen werden neu angefordert, der Download ist kleiner.",
+    "Große Gefechte: schnellere Wegsuche, weniger Ruckler.",
+    "Einheiten bleiben nicht mehr auf halber Strecke stehen, wenn viele gleichzeitig losfahren.",
+    "Shift+Alt+Rechtsklick hängt eine Patrouille an die Befehlsschlange.",
+    "Mission 4: VAARs Starteinheiten stehen nicht mehr in ihren Türmen.",
 ];
 #[derive(Component)]
 pub struct DiffHint;
