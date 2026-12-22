@@ -11,10 +11,11 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var fog_sampler: sampler;
 
 // Nebel des Krieges: Helligkeit je Meter aus einer kleinen Textur (0 unerkundet, 0.5 erkundet, 1 in Sicht)
-const FOG_HALF: f32 = 70.0;
-
+// Die Textur hat genau eine Zelle je Meter (fog::grid_n), ihre Größe ist also die Kantenlänge
+// des Spielfelds. So passt der Nebel auf jede Kartengröße.
 fn fog_of_war(xz: vec2<f32>) -> f32 {
-    let uv = (xz + FOG_HALF) / (2.0 * FOG_HALF);
+    let edge = f32(textureDimensions(fog_tex).x);
+    let uv = xz / edge + 0.5;
     let f = textureSampleLevel(fog_tex, fog_sampler, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).r;
     // außerhalb des Spielfelds: gedämpft wie erkundetes Gelände
     let inside = all(uv >= vec2(0.0)) && all(uv <= vec2(1.0));

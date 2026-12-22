@@ -1,16 +1,16 @@
 //! Speichern und Laden im Kolonie-Modus (Schritt 5 im Konzept, docs/konzept-kolonie.md)
 //!
 //! Ein Spielstand hält den logischen Zustand: Gebäude, Einheiten, Rohstofffelder, Vorräte,
-//! Statistik, Kolonie, Finsternis-Uhr und ein paar Werte der Gegner-KI. Befehle, Ziele, Pfade
-//! und der Nebel werden nicht gespeichert: nach dem Laden stehen die Einheiten, Sammler fahren
-//! von selbst wieder zu den Feldern, VAARs Einheiten sammeln sich an ihrem Treffpunkt.
+//! Statistik, Kolonie, Finsternis-Uhr, das erkundete Gelände und ein paar Werte der Gegner-KI.
+//! Befehle, Ziele und Pfade werden nicht gespeichert: nach dem Laden stehen die Einheiten, Sammler
+//! fahren von selbst wieder zu den Feldern, VAARs Einheiten sammeln sich an ihrem Treffpunkt.
 //!
 //! Gespeichert wird nur zwischen den Wellen, sonst ließe sich eine laufende Welle durch Laden
 //! auflösen: von Hand im Pausemenü und automatisch nach jeder überstandenen Finsternis.
 //! Ein Sieg löscht den Stand; nach einer Niederlage bleibt er, man kann ab der letzten
 //! Finsternis weiterspielen.
 //!
-//! Ablage: im Browser localStorage (ein Stand ist nur einige KB groß, IndexedDB lohnt nicht),
+//! Ablage: im Browser localStorage (ein Stand ist höchstens einige zehn KB groß, IndexedDB lohnt nicht),
 //! auf dem Rechner eine Datei unter ~/.ferrum-nova. Der vorige gültige Stand bleibt als
 //! Sicherung, eine Prüfsumme erkennt beschädigte Stände.
 
@@ -27,8 +27,9 @@ use crate::research::{Research, Tech};
 
 const MAGIC: &[u8; 4] = b"FNK1";
 /// 2: mit Forschung (research.rs), 3: mit Zufriedenheit, 4: mit Gegnerwahl (Aliens),
-/// 5: mit Alien-Nestern; ältere Stände bleiben lesbar
-const VERSION: u8 = 6;
+/// 5: mit Alien-Nestern, 6: mit Versetzen-Merker, 7: mit erkundetem Gelände; ältere Stände
+/// bleiben lesbar
+const VERSION: u8 = 7;
 const KEY: &str = "ferrum-nova-kolonie";
 const BACKUP: &str = "ferrum-nova-kolonie-alt";
 
@@ -117,6 +118,8 @@ pub struct SaveData {
     pub aliens: bool,
     /// Alien-Nester: Lage, Lebenspunkte, Stärke (None: Stand von vor den Nestern, neu anlegen)
     pub nests: Option<Vec<(Vec3, f32, f32)>>,
+    /// Erkundetes Gelände je Zelle (fog::FogGrid); leer: Stand von vor Version 7
+    pub explored: Vec<bool>,
 }
 
 impl SaveData {
@@ -208,11 +211,11 @@ pub fn encode(d: &SaveData) -> Vec<u8> {
     encode_as(d, VERSION)
 }
 
-/// Im Format von Version 5 oder 6 schreiben (5 nur für Tests der Abwärtskompatibilität). Die
+/// Im Format von Version 5 bis 7 schreiben (5 und 6 nur für Tests der Abwärtskompatibilität). Die
 /// Felder älterer Versionen (Forschung, Zufriedenheit, Gegnerwahl, Nester) schreibt es immer;
 /// Tests für Version 1 bis 4 schneiden sie selbst ab.
 fn encode_as(d: &SaveData, version: u8) -> Vec<u8> {
-    debug_assert!(version >= 5, "encode_as schreibt nur Version 5 und 6");
+    debug_assert!(version >= 5, "encode_as schreibt nur ab Version 5");
     let mut w = W::default();
     w.0.extend_from_slice(MAGIC);
     w.u8(version);
@@ -290,6 +293,13 @@ fn encode_as(d: &SaveData, version: u8) -> Vec<u8> {
         w.vec3(*p);
         w.f32(*hp);
         w.f32(*level);
+    }
+    if version >= 7 {
+        // ein Bit je Zelle
+        w.u32(d.explored.len() as u32);
+        for c in d.explored.chunks(8) {
+            w.u8(c.iter().enumerate().fold(0, |b, (i, e)| b | (*e as u8) << i));
+        }
     }
     let sum = checksum(&w.0);
     w.u32(sum);
@@ -381,6 +391,13 @@ pub fn decode(b: &[u8]) -> Option<SaveData> {
             nests.push((r.vec3()?, r.f32()?.clamp(1.0, crate::aliens::NEST_HP), r.f32()?.clamp(1.0, 2.0)));
         }
         d.nests = Some(nests);
+    }
+    if version >= 7 {
+        let n = r.u32()? as usize;
+        // reicht der Rest nicht, ist der Stand kaputt (und fordert keinen Riesenspeicher an)
+        let bits = body.get(r.i..r.i.checked_add(n.div_ceil(8))?)?;
+        r.i += bits.len();
+        d.explored = (0..n).map(|i| bits[i / 8] >> (i % 8) & 1 == 1).collect();
     }
     // ohne eigenes HQ ist der Stand unbrauchbar
     (r.i == body.len() && d.hqs.iter().any(|h| h.team == PLAYER)).then_some(d)
@@ -514,7 +531,8 @@ pub fn apply_load(
     mut commands: Commands,
     pending: Option<Res<PendingLoad>>,
     kit: Res<ModelKit>,
-    mut nodes: Query<(&Transform, &mut ResourceNode)>,
+    mut nodes: Query<(Entity, &Transform, &mut ResourceNode)>,
+    fog: Option<ResMut<crate::fog::FogGrid>>,
     colony: Option<ResMut<Colony>>,
     mut stock: ResMut<Stock>,
     mut stats: ResMut<Stats>,
@@ -525,9 +543,17 @@ pub fn apply_load(
     let Some(p) = pending else { return };
     let d = &p.0;
     commands.remove_resource::<PendingLoad>();
-    for (t, mut n) in &mut nodes {
+    for (e, t, mut n) in &mut nodes {
         let here = t.translation;
-        n.amount = d.nodes.iter().find(|(p, _)| p.xz().distance(here.xz()) < 1.0).map_or(0, |(_, a)| (*a).min(n.max));
+        match d.nodes.iter().find(|(p, a)| *a > 0 && p.xz().distance(here.xz()) < 1.0) {
+            Some((_, a)) => n.amount = (*a).min(n.max),
+            // leergeräumte Felder gibt es im Spiel nicht mehr (units::harvest); als leere Hülle
+            // sperrten sie weiter ihren Bauplatz
+            None => commands.entity(e).try_despawn(),
+        }
+    }
+    if let Some(mut f) = fog {
+        f.restore(&d.explored);
     }
     for h in &d.hqs {
         let e = crate::world::spawn_hq(&mut commands, &kit, h.team, h.pos);
@@ -624,6 +650,7 @@ type SaveQueries<'w, 's> = (
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Structure, Option<&'static Construction>, Has<crate::construction::KeepsHp>)>,
     Query<'w, 's, (&'static Transform, &'static Team, &'static Health, &'static Unit, &'static Heading, Option<&'static Harvester>)>,
     Query<'w, 's, (&'static Transform, &'static Health, &'static crate::aliens::Nest)>,
+    Option<Res<'w, crate::fog::FogGrid>>,
 );
 
 /// Knöpfe: „Speichern" nur in der Kolonie, „Kolonie fortsetzen" nur mit gültigem Stand
@@ -704,6 +731,7 @@ fn snapshot(cfg: &MatchConfig, eclipse: &Eclipse, stock: &Stock, stats: &Stats, 
         grief: c.grief,
         aliens: ai.aliens,
         nests: Some(q.4.iter().filter(|(_, h, _)| alive(h)).map(|(t, h, n)| (t.translation, h.hp, n.level)).collect()),
+        explored: q.5.as_ref().map(|f| f.explored_cells().to_vec()).unwrap_or_default(),
     }
 }
 
@@ -826,6 +854,8 @@ mod tests {
             grief: 4.0,
             aliens: true,
             nests: Some(vec![(Vec3::new(60.0, 0.5, -60.0), 900.0, 1.5)]),
+            // keine durch 8 teilbare Länge: auch die letzten Zellen müssen stimmen
+            explored: (0..1003).map(|i| i % 3 == 0 || i > 990).collect(),
         }
     }
 
@@ -1006,6 +1036,7 @@ mod tests {
         (d.mood, d.grief) = (crate::colony::START_MOOD, 0.0);
         d.aliens = false;
         d.nests = None;
+        d.explored.clear();
         d.structures.iter_mut().for_each(|s| s.keeps_hp = false);
         let mut b = encode_as(&d, 5);
         b.truncate(b.len() - 4 - 4 - 1 - 8 - 5); // Prüfsumme, Nester (4), Gegner (1), Zufriedenheit (8) und leeren Forschungsteil (5) weg
@@ -1020,16 +1051,59 @@ mod tests {
         assert_eq!(decode(&b).map(strip), Some(strip(d)));
     }
 
-    /// Spielstände von vor dem Versetzen-Merker (Version 5) laden weiter
+    /// Spielstände von vor dem erkundeten Gelände (Version 6) und von vor dem Versetzen-Merker
+    /// (Version 5) laden weiter
     #[test]
-    fn version_5_saves_still_load() {
-        let mut d = sample();
-        d.structures.iter_mut().for_each(|s| s.keeps_hp = false);
+    fn version_5_and_6_saves_still_load() {
         let strip = |mut d: SaveData| {
             d.structures.iter_mut().for_each(|s| s.rot = Quat::IDENTITY);
             d
         };
+        let mut d = sample();
+        d.explored.clear();
+        assert_eq!(decode(&encode_as(&d, 6)).map(strip), Some(strip(d.clone())));
+        d.structures.iter_mut().for_each(|s| s.keeps_hp = false);
         assert_eq!(decode(&encode_as(&d, 5)).map(strip), Some(strip(d)));
+    }
+
+    /// Ein leergeräumtes Feld bleibt nach dem Laden weg (sonst sperrt es seinen Bauplatz),
+    /// erkundetes Gelände bleibt erkundet
+    #[test]
+    fn emptied_fields_and_explored_ground_survive_loading() {
+        use bevy::ecs::system::RunSystemOnce;
+        let hq = crate::components::player_hq();
+        let far = Vec3::new(30.0, 0.0, -10.0);
+        let mut a = colony_world();
+        a.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+            crate::world::spawn_hq(&mut world.commands(), &kit, PLAYER, hq);
+        });
+        a.world_mut().flush();
+        let mut fog = crate::fog::FogGrid::default();
+        fog.reveal(far, 8.0);
+        a.insert_resource(fog);
+        let mut q = a.world_mut().query_filtered::<(Entity, &Transform), With<ResourceNode>>();
+        let dist = |t: &Transform| t.translation.distance(hq);
+        let (nearest, _) = q.iter(a.world()).min_by(|x, y| dist(x.1).total_cmp(&dist(y.1))).unwrap();
+        a.world_mut().despawn(nearest);
+        let mut stand = grab(a.world_mut());
+        let left = stand.nodes.len();
+        // Stände aus älteren Versionen enthalten solche Felder noch mit Menge 0
+        let gone = crate::terrain::fields().map(|f| f.0).find(|p| !stand.nodes.iter().any(|(n, _)| n.xz().distance(p.xz()) < 1.0)).unwrap();
+        for old_save in [false, true] {
+            if old_save {
+                stand.nodes.push((gone, 0));
+            }
+            let mut b = colony_world();
+            b.init_resource::<crate::fog::FogGrid>();
+            b.insert_resource(PendingLoad(decode(&encode(&stand)).expect("lesbar")));
+            b.world_mut().run_system_once(apply_load).unwrap();
+            b.world_mut().flush();
+            let mut q = b.world_mut().query::<&ResourceNode>();
+            assert_eq!(q.iter(b.world()).count(), left, "leeres Feld ist wieder da (alter Stand: {old_save})");
+            assert!(q.iter(b.world()).all(|n| n.amount > 0));
+            let fog = b.world().resource::<crate::fog::FogGrid>();
+            assert!(fog.explored(far) && !fog.explored(-far), "erkundetes Gelände fehlt nach dem Laden");
+        }
     }
 
     #[test]

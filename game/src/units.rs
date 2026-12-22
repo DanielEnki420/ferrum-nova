@@ -90,10 +90,10 @@ pub fn snapshot(
     snap.rebuild(items);
 }
 
-/// Bewaffnete Einheiten suchen sich selbst Ziele, wenn sie nicht gerade einen Marschbefehl haben
 /// So weit (m) helfen Einheiten Nachbarn, die gerade kämpfen
 pub const ASSIST: f32 = 16.0;
 
+/// Bewaffnete Einheiten suchen sich selbst Ziele, wenn sie nicht gerade einen Marschbefehl haben
 #[allow(clippy::type_complexity)]
 pub fn auto_target(
     mut commands: Commands,
@@ -118,10 +118,14 @@ pub fn auto_target(
             continue;
         }
         let Some(me) = snap.get(&e) else { continue };
+        let fogged = crate::sim::fogged_team(rules.as_deref(), *team);
+        // Menschen schießen nur auf das, was sie sehen (Artillerie braucht Aufklärung)
+        let hidden = |o: &Snap| fogged && seen.as_ref().is_some_and(|s| !s.sees(*team, o.pos));
         if let Some(a) = atk {
             // Selbst gewähltes Ziel (die KI führt ihre Truppen selbst): ist es ein Gebäude oder
-            // außer Reichweite und steht eine feindliche Einheit in Reichweite, auf sie wechseln
-            if !auto || role.is_some() || me.is_building {
+            // außer Reichweite und steht eine feindliche Einheit in Reichweite, auf sie wechseln.
+            // Türme wählen immer selbst: sonst hingen sie an einem Ziel knapp außer Reichweite
+            if (!auto && !me.is_building) || role.is_some() {
                 continue;
             }
             let Some(cur) = snap.get(&a.0) else { continue };
@@ -131,7 +135,7 @@ pub fn auto_target(
             }
             let better = snap
                 .iter()
-                .filter(|(oe, o)| **oe != a.0 && o.team != *team && !o.is_building && in_range(o))
+                .filter(|(oe, o)| **oe != a.0 && o.team != *team && !o.is_building && in_range(o) && !hidden(o))
                 .min_by(|x, y| dist2d(me.pos, x.1.pos).total_cmp(&dist2d(me.pos, y.1.pos)))
                 .map(|(oe, _)| *oe);
             if let Some(t) = better {
@@ -139,7 +143,6 @@ pub fn auto_target(
             }
             continue;
         }
-        let fogged = crate::sim::fogged_team(rules.as_deref(), *team);
         if moving && !amove {
             continue;
         }
@@ -150,13 +153,15 @@ pub fn auto_target(
             if o.team == *team || o.wall {
                 continue;
             }
-            // Menschen schießen nur auf das, was sie sehen (Artillerie braucht Aufklärung)
-            if fogged && seen.as_ref().is_some_and(|s| !s.sees(*team, o.pos)) {
+            if hidden(o) {
                 continue;
             }
+            let gap = dist2d(me.pos, o.pos) - o.radius;
             // Einheiten vor Gebäuden bevorzugen
-            let d = dist2d(me.pos, o.pos) - o.radius + if o.is_building { 4.0 } else { 0.0 };
-            if d < sight && best.is_none_or(|(_, bd)| d < bd) {
+            let d = gap + if o.is_building { 4.0 } else { 0.0 };
+            // Türme können nicht nachfahren: nur Ziele in Schussweite
+            let near = if me.is_building { gap <= w.range } else { d < sight };
+            if near && best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((*oe, d));
             }
         }
@@ -196,18 +201,30 @@ pub fn combat(
     snap: Res<Snapshot>,
     kit: Res<ModelKit>,
     mut fx: MessageWriter<FxEvent>,
-    mut q: Query<(Entity, &mut Weapon, &AttackTarget, &Team, &Transform, Option<&Unit>, Option<&mut Motion>, Option<&Structure>), Without<Construction>>,
+    mut q: Query<(Entity, &mut Weapon, Option<&AttackTarget>, Option<&Breach>, &Team, &Transform, Option<&Unit>, Option<&mut Motion>, Option<&Structure>), Without<Construction>>,
     (cfg, rules, colony, research): (Option<Res<crate::frame::MatchConfig>>, Option<Res<crate::sim::SimRules>>, Option<Res<crate::colony::Colony>>, Option<Res<crate::research::Research>>),
 ) {
     let dt = time.delta_secs();
     // Schwierigkeit: Waffen der Gegner-KI treffen schwächer oder voll (nicht im Duell)
     let ai_damage = if rules.is_some_and(|r| r.duel) { 1.0 } else { cfg.map_or(1.0, |c| c.difficulty.ai_damage()) };
-    for (e, mut w, target, team, t, unit, motion, structure) in &mut q {
+    for (e, mut w, target, breach, team, t, unit, motion, structure) in &mut q {
+        // Nachladen läuft auch ohne Ziel weiter.
         // Türme der Kolonie laden ohne Arbeiter oder Energie langsamer nach
         let k = if structure.is_some() { crate::colony::rate(colony.as_deref(), *team) } else { 1.0 };
-        w.timer = (w.timer - dt * k).max(0.0);
-        let Some(tgt) = snap.get(&target.0) else {
-            commands.entity(e).remove::<(AttackTarget, AutoTarget)>();
+        if w.timer > 0.0 {
+            w.timer = (w.timer - dt * k).max(0.0);
+        }
+        let Some(target) = target else { continue };
+        // Mauer vor dem befohlenen Ziel: Ist sie gefallen, geht es mit dem Ziel weiter. Ist das
+        // Ziel schon weg, ist auch die Mauer egal.
+        let breach = breach.filter(|b| b.wall == target.0);
+        let goal = breach.map(|b| (b.then, snap.get(&b.then).is_some()));
+        let Some(tgt) = snap.get(&target.0).filter(|_| goal.is_none_or(|(_, alive)| alive)) else {
+            let mut ec = commands.entity(e);
+            ec.remove::<(AttackTarget, AutoTarget, Leash, Breach)>();
+            if let Some((then, true)) = goal {
+                ec.insert(AttackTarget(then));
+            }
             continue;
         };
         let to = flat(tgt.pos - t.translation);
@@ -321,12 +338,12 @@ pub fn movement(
                 let out_of_range = dist2d(me, tgt.pos) - tgt.radius > w.range * 0.95;
                 if let Some(home) = leash.filter(|l| dist2d(me, l.0) > LEASH) {
                     // zu weit vom eigenen Platz: aufgeben und zurückfahren
-                    commands.entity(e).remove::<(AttackTarget, Leash)>().insert(MoveTo(flat(home.0)));
+                    commands.entity(e).remove::<(AttackTarget, AutoTarget, Leash)>().insert(MoveTo(flat(home.0)));
                     continue;
                 }
                 if out_of_range && hold {
                     // Stellung halten: nicht nachfahren, Ziel aufgeben
-                    commands.entity(e).remove::<AttackTarget>();
+                    commands.entity(e).remove::<(AttackTarget, AutoTarget, Leash)>();
                 } else if out_of_range {
                     // Gebäude: den nächsten Punkt am Rand ansteuern, nicht die (gesperrte) Mitte;
                     // sonst endet der Weg irgendwo am Rand, womöglich knapp außer Reichweite
@@ -676,6 +693,8 @@ pub fn harvest(
                 // suchen statt leer zur Abladestelle und zurück zu fahren
                 h.state = if h.cargo > 0 { HarvestState::Returning } else { HarvestState::Idle };
             }
+            // „Stopp": warten auf den nächsten Befehl
+            HarvestState::Parked => {}
             HarvestState::Returning => {
                 let Some((dp, dr)) = depot else { continue };
                 // Das Wegnetz lässt Fahrzeuge nur bis etwa Gebäuderand + eigene Breite heran; die

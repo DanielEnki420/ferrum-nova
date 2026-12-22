@@ -277,7 +277,8 @@ pub fn enforce_unlocks(
     mut placing: ResMut<crate::construction::Placing>,
     mut buttons: Query<(&crate::hud::BuildButton, &mut Node)>,
 ) {
-    if placing.kind.is_some_and(|k| !unlocks.building(PLAYER, k)) {
+    // Versetzen geht auch ohne Freigabe: der Funkmast ist gesperrt, solange einer steht
+    if placing.moving.is_none() && placing.kind.is_some_and(|k| !unlocks.building(PLAYER, k)) {
         placing.kind = None;
     }
     if !unlocks.is_changed() {

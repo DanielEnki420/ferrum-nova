@@ -337,6 +337,14 @@ pub struct AutoTarget;
 #[derive(Component)]
 pub struct Leash(pub Vec3);
 
+/// Angriffsbefehl auf ein eingemauertes Ziel: erst fällt `wall` (dann `AttackTarget`), danach geht
+/// es mit dem befohlenen Ziel weiter (nav::plan_paths, units::combat)
+#[derive(Component)]
+pub struct Breach {
+    pub wall: Entity,
+    pub then: Entity,
+}
+
 /// So weit verfolgt eine Einheit ein selbst gewähltes Ziel (m)
 pub const LEASH: f32 = 20.0;
 
@@ -567,6 +575,8 @@ pub enum HarvestState {
     ToNode,
     Mining(f32),
     Returning,
+    /// Auf „Stopp" hin: steht, bis ein neuer Befehl kommt
+    Parked,
 }
 
 #[derive(Component)]
@@ -578,6 +588,21 @@ pub struct Harvester {
     /// Feld selbst gewählt (nicht befohlen): nach jedem Abladen neu wählen, damit der knappere
     /// Rohstoff Vorrang bekommt
     pub auto: bool,
+}
+
+impl Harvester {
+    /// Auf ein befohlenes Feld schicken. Eine Ladung an Bord bringt er vorher zur Abladestelle.
+    pub fn send_to(&mut self, node: Entity) {
+        self.node = Some(node);
+        self.auto = false;
+        self.state = if self.cargo > 0 { HarvestState::Returning } else { HarvestState::ToNode };
+    }
+
+    /// Feld verlassen (Marschbefehl); am Ziel sucht er sich selbst ein neues
+    pub fn leave(&mut self) {
+        self.node = None;
+        self.state = HarvestState::Idle;
+    }
 }
 
 pub const HARVEST_LOAD: u32 = 20;

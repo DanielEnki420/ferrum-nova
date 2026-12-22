@@ -225,7 +225,8 @@ pub fn setup_hud(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: px(TOP_BAR_H + 10.0),
+            // unter Leistungsanzeige, Finsternis- und Kolonie-Zeile, sonst überdecken sie sich
+            top: px(TOP_BAR_H + 62.0),
             justify_content: JustifyContent::Center,
             ..default()
         },
@@ -267,7 +268,7 @@ pub fn build_buttons(
                     outbox.push(crate::net::cmd::Cmd::Produce { kind });
                 }
                 BuildItem::Structure(kind) => {
-                    placing.kind = if placing.kind == Some(kind) { None } else { Some(kind) };
+                    placing.choose(kind);
                 }
             }
         }
@@ -398,7 +399,7 @@ pub fn update_hud(
         // unbewaffnet: Angriffs-, Patrouillen- und Haltebefehle passen nicht
         let click = if mode.left_commands { "Klick" } else { "Rechtsklick" };
         format!(
-            "Sammler: {click} auf ein Feld: dort abbauen | {click} ins Gelände: hinfahren, danach suchen sie selbst ein Feld\nBringen die Ladung zur nächsten Abladestelle (HQ, Raffinerie) | weichen Angreifern aus | unbewaffnet"
+            "Sammler: {click} auf ein Feld: dort abbauen | {click} ins Gelände: hinfahren, danach suchen sie selbst ein Feld\nBringen die Ladung zur nächsten Abladestelle (HQ, Raffinerie) | weichen Angreifern aus | R: anhalten"
         )
     } else if mode.left_commands {
         "Klick: bewegen/angreifen | Rechtsklick: Auswahl aufheben | Shift: anhängen | Strg: Angriffsmarsch\nAlt: Patrouille | R: Stopp | T: Stellung halten | Strg+1-9: Gruppe speichern | L: Zweitasten".to_string()

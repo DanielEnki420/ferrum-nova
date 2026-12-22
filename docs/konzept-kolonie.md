@@ -65,9 +65,9 @@ Anfang ist VAAR deutlich günstiger.
   eigene, größere Karte (etwa 220 × 220 m). Vorher Speicher und Bildrate prüfen, vor allem in
   Safari.
 - **Spielstand:** Eine Kolonie-Partie dauert 45–60 Minuten. Man braucht Speichern und Laden. Der
-  Spielstand ist nur einige KB groß, deshalb reicht localStorage (statt IndexedDB wie zuerst
+  Spielstand ist höchstens einige zehn KB groß, deshalb reicht localStorage (statt IndexedDB wie zuerst
   geplant). Gespeichert werden Gebäude, Einheiten, Felder, Vorräte, Statistik, Kolonie-Werte und
-  die Spielzeit; Befehle, Pfade und Nebel nicht. Speichern geht nur zwischen den Wellen (von Hand
+  die Spielzeit; seit Format 7 auch das erkundete Gelände. Befehle und Pfade nicht. Speichern geht nur zwischen den Wellen (von Hand
   im Pausemenü und automatisch nach jeder Finsternis), damit Laden keine Welle auflöst.
 - **Nur Einzelspieler.** Das Duell bleibt wie es ist.
 - **Leistung:** Die Kolonie-Werte werden einmal pro Sekunde neu berechnet, nicht in jedem Bild.

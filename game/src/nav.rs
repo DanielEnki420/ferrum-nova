@@ -480,7 +480,7 @@ pub fn plan_paths(
     grid: Res<NavGrid>,
     mut queue: ResMut<PathQueue>,
     mut search: Local<Option<Box<Search>>>,
-    units: Query<(&Transform, &Unit, &Team, Has<Weapon>, Has<AttackMove>, Option<&AttackTarget>)>,
+    units: Query<(&Transform, &Unit, &Team, Has<Weapon>, Has<AttackMove>, Option<&AttackTarget>, Has<AutoTarget>)>,
     walls: Query<(), With<Wall>>,
 ) {
     let s = search.get_or_insert_with(Default::default);
@@ -488,7 +488,7 @@ pub fn plan_paths(
     while budget > 0 {
         let Some((e, goal)) = queue.queue.pop_front() else { break };
         queue.queued.remove(&e);
-        let Ok((t, u, team, armed, amove, atk)) = units.get(e) else { continue };
+        let Ok((t, u, team, armed, amove, atk, auto)) = units.get(e) else { continue };
         let full = budget == NODE_BUDGET;
         let Some(route) = grid.find(s, *team, u.radius, t.translation, goal, false, &mut budget) else {
             continue;
@@ -509,6 +509,10 @@ pub fn plan_paths(
             && let Some(b) = grid.find(s, *team, u.radius, t.translation, goal, true, &mut budget)
             && let Some(wall) = b.wall
         {
+            // ein befohlenes Ziel merken: ist die Mauer weg, geht der Angriff darauf weiter
+            if let Some(a) = atk.filter(|a| !auto && !walls.contains(a.0)) {
+                commands.entity(e).insert(Breach { wall, then: a.0 });
+            }
             commands.entity(e).insert(AttackTarget(wall));
         }
         commands.entity(e).insert(Path {

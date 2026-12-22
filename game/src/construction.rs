@@ -75,6 +75,16 @@ pub struct Placing {
     pub line_info: Option<(usize, [u32; 2])>,
 }
 
+impl Placing {
+    /// Gebäude zum Bauen wählen (Knopf oder Taste); noch einmal dasselbe hebt die Wahl auf.
+    /// Ein angefangenes Versetzen oder eine angefangene Mauerlinie ist damit vorbei.
+    pub fn choose(&mut self, kind: BuildingKind) {
+        self.kind = if self.kind == Some(kind) && self.moving.is_none() { None } else { Some(kind) };
+        self.line_start = None;
+        self.moving = None;
+    }
+}
+
 /// Blickrichtung neuer Gebäude: Tor zur Kartenmitte
 pub fn facing(team: Team) -> Vec3 {
     if team == PLAYER { Vec3::new(1.0, 0.0, -1.0) } else { Vec3::new(-1.0, 0.0, 1.0) }.normalize()
@@ -358,9 +368,7 @@ pub fn placement_input(
     ] {
         // Strg/Cmd+Taste gehört dem Browser (Cmd+H, Strg+0, Cmd+, ...)
         if keys.just_pressed(key) && !crate::input::modifiers(&keys).1 {
-            placing.kind = if placing.kind == Some(kind) && placing.moving.is_none() { None } else { Some(kind) };
-            placing.line_start = None;
-            placing.moving = None;
+            placing.choose(kind);
         }
     }
     if placing.kind.is_some() && (keys.just_pressed(KeyCode::Escape) || mouse.just_pressed(MouseButton::Right)) {

@@ -2313,3 +2313,281 @@ fn big_battle_timing() {
     }
     set_map_scale(1.0);
 }
+
+// ------------------------------------------------------------------ Befehle und Kampf im Zusammenspiel
+
+/// Befehle, Kampf, Wegsuche und Sammler in der Reihenfolge des Spiels
+fn order_app() -> App {
+    use crate::fx::FxKit;
+    let mut app = app();
+    let (mut meshes, mut mats, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+    app.insert_resource(FxKit::new(&mut meshes, &mut mats, &mut images))
+        .insert_resource(Stock([[0, 0], [0, 0]]))
+        .init_resource::<crate::nav::NavGrid>()
+        .init_resource::<crate::nav::PathQueue>()
+        .init_resource::<crate::net::cmd::TickCmds>()
+        .add_message::<crate::construction::RebuildRequest>()
+        .add_systems(
+            Update,
+            (
+                crate::net::cmd::apply_cmds,
+                snapshot,
+                crate::nav::update_grid,
+                crate::units::auto_target,
+                crate::units::combat,
+                follow_orders,
+                crate::nav::plan_paths,
+                movement,
+                separation,
+                harvest,
+                crate::units::projectiles,
+                crate::units::deaths,
+                crate::fx::update_collapse,
+            )
+                .chain(),
+        );
+    app
+}
+
+fn give(app: &mut App, cmd: crate::net::cmd::Cmd) {
+    app.world_mut().resource_mut::<crate::net::cmd::TickCmds>().0.push((PLAYER, cmd));
+}
+
+fn march(x: f32, kind: MoveKind, queue: bool) -> crate::net::cmd::Cmd {
+    crate::net::cmd::Cmd::Move { units: vec![NetId(1)], target: Vec3::new(x, 0.0, 0.0), line: None, kind, queue }
+}
+
+/// Einheit des Spielers mit NetId 1, die nicht stirbt
+fn ordered_unit(app: &mut App, kind: UnitKind, pos: Vec3) -> Entity {
+    let e = unit(app, PLAYER, kind, pos, 1.0);
+    app.world_mut().entity_mut(e).insert((NetId(1), Health { hp: 5000.0, max: 5000.0 }));
+    e
+}
+
+/// Unbewaffneter Gegner als Zielscheibe
+fn dummy(app: &mut App, pos: Vec3, hp: f32) -> Entity {
+    let e = unit(app, ENEMY, UnitKind::Pionier, pos, 1.0);
+    app.world_mut().entity_mut(e).remove::<Weapon>().insert(Health { hp, max: hp });
+    e
+}
+
+fn alive(app: &App, e: Entity) -> bool {
+    app.world().get_entity(e).is_ok()
+}
+
+/// Gefecht am ersten Wegpunkt: danach geht der angehängte Angriffsmarsch bis zum Ziel weiter,
+/// auch nach einem zweiten Gefecht unterwegs (früher zog die alte Leine die Einheit zurück)
+#[test]
+fn queued_attack_march_survives_fights_on_the_way() {
+    let mut app = order_app();
+    let tank = ordered_unit(&mut app, UnitKind::Panzer, Vec3::new(-40.0, 0.0, 0.0));
+    let (a, b) = (dummy(&mut app, Vec3::new(-15.0, 0.0, 0.0), 60.0), dummy(&mut app, Vec3::new(12.0, 0.0, 0.0), 60.0));
+    give(&mut app, march(-25.0, MoveKind::Move, false));
+    give(&mut app, march(30.0, MoveKind::AttackMove, true));
+    for _ in 0..700 {
+        app.update();
+    }
+    assert!(!alive(&app, a) && !alive(&app, b));
+    let end = flat(pos_of(&app, tank));
+    assert!(end.distance(Vec3::new(30.0, 0.0, 0.0)) < 3.0, "Marsch abgebrochen bei {end}");
+}
+
+/// Stehende Einheiten verfolgen weiterhin nur ein Stück und kehren an ihren Platz zurück
+#[test]
+fn standing_units_still_return_to_their_post() {
+    let mut app = order_app();
+    let start = Vec3::new(-30.0, 0.0, 0.0);
+    let tank = ordered_unit(&mut app, UnitKind::Panzer, start);
+    let bait = dummy(&mut app, start + Vec3::new(12.0, 0.0, 0.0), 50_000.0);
+    app.world_mut().get_mut::<Unit>(bait).unwrap().speed = 9.0;
+    app.world_mut().entity_mut(bait).insert(MoveTo(Vec3::new(60.0, 0.0, 0.0)));
+    let mut far = 0.0f32;
+    for _ in 0..500 {
+        app.update();
+        far = far.max(pos_of(&app, tank).distance(start));
+    }
+    let end = flat(pos_of(&app, tank)).distance(start);
+    assert!(far > 5.0 && far < LEASH + 5.0 && end < 3.0, "weitester Abstand {far:.1}, am Ende {end:.1}");
+}
+
+/// Angriffsbefehl auf ein eingemauertes Gebäude: nach dem Durchbruch fällt auch das Gebäude
+#[test]
+fn attack_order_continues_after_breaching_the_wall() {
+    let mut app = order_app();
+    let center = Vec3::new(10.0, 0.0, 0.0);
+    let corner = |k: usize| center + [Vec3::new(-13.0, 0.0, -13.0), Vec3::new(13.0, 0.0, -13.0), Vec3::new(13.0, 0.0, 13.0), Vec3::new(-13.0, 0.0, 13.0)][k % 4];
+    for k in 0..4 {
+        for e in spawn_wall_line(&mut app, ENEMY, corner(k), corner(k + 1)) {
+            app.world_mut().get_mut::<Health>(e).unwrap().hp = 40.0;
+        }
+    }
+    let house = app
+        .world_mut()
+        .spawn((Transform::from_translation(terrain::on_ground(center)), ENEMY, Health { hp: 200.0, max: 200.0 }, Building { radius: 2.5 }, Structure(BuildingKind::Wohnmodul), NetId(9)))
+        .id();
+    let tank = ordered_unit(&mut app, UnitKind::Panzer, Vec3::new(-25.0, 0.0, 0.0));
+    give(&mut app, crate::net::cmd::Cmd::Attack { units: vec![NetId(1)], target: NetId(9), queue: false });
+    for _ in 0..900 {
+        app.update();
+        if !alive(&app, house) {
+            break;
+        }
+    }
+    assert!(!alive(&app, house), "Angriff nach dem Mauerdurchbruch vergessen");
+    app.update();
+    assert!(app.world().get::<Breach>(tank).is_none());
+}
+
+/// Shift + Rechtsklick auf Gegner und Felder hängt an, statt den laufenden Befehl zu ersetzen
+#[test]
+fn attack_and_harvest_orders_can_be_queued() {
+    use crate::net::cmd::Cmd;
+    let mut app = order_app();
+    let tank = ordered_unit(&mut app, UnitKind::Panzer, Vec3::new(-40.0, 0.0, 0.0));
+    // außer Sicht der Wegpunkte, damit ihn nur der Befehl findet
+    let foe = dummy(&mut app, Vec3::new(20.0, 0.0, 30.0), 60.0);
+    app.world_mut().entity_mut(foe).insert(NetId(9));
+    give(&mut app, march(-20.0, MoveKind::Move, false));
+    give(&mut app, Cmd::Attack { units: vec![NetId(1)], target: NetId(9), queue: true });
+    give(&mut app, march(-10.0, MoveKind::Move, true));
+    app.update();
+    assert!(app.world().get::<MoveTo>(tank).is_some() && app.world().get::<AttackTarget>(tank).is_none(), "laufender Befehl ersetzt");
+    for _ in 0..900 {
+        app.update();
+    }
+    assert!(!alive(&app, foe), "angehängter Angriff nicht ausgeführt");
+    assert!(flat(pos_of(&app, tank)).distance(Vec3::new(-10.0, 0.0, 0.0)) < 3.0, "Befehl nach dem Angriff fehlt");
+
+    let mut app = order_app();
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let node = spawn_node(&mut app, player_hq() + Vec3::new(14.0, 0.0, 0.0), ResKind::Ferrit);
+    app.world_mut().entity_mut(node).insert(NetId(9));
+    let s = ordered_unit(&mut app, UnitKind::Sammler, player_hq() + Vec3::new(25.0, 0.0, 0.0));
+    let stop = player_hq() + Vec3::new(35.0, 0.0, 0.0);
+    give(&mut app, Cmd::Move { units: vec![NetId(1)], target: stop, line: None, kind: MoveKind::Move, queue: false });
+    give(&mut app, Cmd::Harvest { units: vec![NetId(1)], node: NetId(9), queue: true });
+    let mut near = f32::MAX;
+    for _ in 0..500 {
+        app.update();
+        near = near.min(flat(pos_of(&app, s)).distance(flat(stop)));
+    }
+    assert!(near < 2.0, "erst zum Wegpunkt (kam nur auf {near:.1} m heran)");
+    let h = app.world().get::<Harvester>(s).unwrap();
+    assert!(h.node == Some(node) && !h.auto && app.world().resource::<Stock>().0[0][0] > 0, "dann das befohlene Feld");
+}
+
+/// Ein beladener Sammler, der auf ein anderes Feld soll, lädt erst ab
+#[test]
+fn harvester_keeps_its_cargo_when_sent_to_another_field() {
+    let mut app = order_app();
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let node = spawn_node(&mut app, player_hq() + Vec3::new(14.0, 0.0, 0.0), ResKind::Plasma);
+    app.world_mut().entity_mut(node).insert(NetId(9));
+    let s = ordered_unit(&mut app, UnitKind::Sammler, player_hq() + Vec3::new(20.0, 0.0, -8.0));
+    app.world_mut().entity_mut(s).insert(Harvester { state: HarvestState::Returning, node: None, cargo: 20, cargo_kind: ResKind::Ferrit, auto: true });
+    give(&mut app, crate::net::cmd::Cmd::Harvest { units: vec![NetId(1)], node: NetId(9), queue: false });
+    for _ in 0..400 {
+        app.update();
+        if app.world().resource::<Stock>().0[0][1] > 0 {
+            break;
+        }
+    }
+    let stock = app.world().resource::<Stock>().0[0];
+    assert!(stock[0] == 20 && stock[1] > 0, "Ladung verloren oder Feld vergessen: {stock:?}");
+}
+
+/// „Stopp" hält einen Sammler an, bis er wieder einen Befehl bekommt
+#[test]
+fn stopped_harvester_waits_for_orders() {
+    use crate::net::cmd::Cmd;
+    let mut app = order_app();
+    spawn_hq(&mut app, PLAYER, player_hq());
+    let node = spawn_node(&mut app, player_hq() + Vec3::new(40.0, 0.0, 0.0), ResKind::Ferrit);
+    app.world_mut().entity_mut(node).insert(NetId(9));
+    let s = ordered_unit(&mut app, UnitKind::Sammler, player_hq() + Vec3::new(12.0, 0.0, 0.0));
+    for _ in 0..10 {
+        app.update();
+    }
+    give(&mut app, Cmd::Stop { units: vec![NetId(1)] });
+    app.update();
+    let p = pos_of(&app, s);
+    for _ in 0..100 {
+        app.update();
+    }
+    assert!(pos_of(&app, s).distance(p) < 0.5, "fährt nach „Stopp“ weiter");
+    give(&mut app, Cmd::Harvest { units: vec![NetId(1)], node: NetId(9), queue: false });
+    for _ in 0..300 {
+        app.update();
+    }
+    assert!(app.world().resource::<Stock>().0[0][0] > 0, "baut nach neuem Befehl nicht ab");
+}
+
+/// Waffen laden auch ohne Ziel nach
+#[test]
+fn weapons_reload_without_a_target() {
+    let mut app = order_app();
+    let tank = ordered_unit(&mut app, UnitKind::Panzer, Vec3::ZERO);
+    app.world_mut().get_mut::<Weapon>(tank).unwrap().timer = 1.0;
+    for _ in 0..15 {
+        app.update();
+    }
+    assert_eq!(app.world().get::<Weapon>(tank).unwrap().timer, 0.0);
+}
+
+/// Ein Turm hängt nicht an einem Ziel knapp außer Reichweite, wenn ein anderes näher steht
+#[test]
+fn turret_ignores_targets_just_out_of_range() {
+    let mut app = order_app();
+    app.world_mut().resource_scope(|world, kit: Mut<ModelKit>| {
+        crate::construction::spawn_finished_structure(&mut world.commands(), &kit, PLAYER, BuildingKind::Geschuetzturm, Vec3::ZERO, None);
+    });
+    app.world_mut().flush();
+    let range = { app.world_mut().query_filtered::<&Weapon, With<Structure>>().single(app.world()).unwrap().range };
+    // erst in Reichweite, dann einen halben Meter zu weit weg
+    let far = dummy(&mut app, Vec3::new(range, 0.0, 0.0), 5000.0);
+    let edge = range + app.world().get::<Unit>(far).unwrap().radius + 0.5;
+    for _ in 0..5 {
+        app.update();
+    }
+    app.world_mut().get_mut::<Transform>(far).unwrap().translation = terrain::on_ground(Vec3::new(edge, 0.0, 0.0));
+    let near = dummy(&mut app, Vec3::new(0.0, 0.0, 9.0), 200.0);
+    for _ in 0..150 {
+        app.update();
+    }
+    assert!(app.world().get::<Health>(near).is_none_or(|h| h.hp < 200.0), "Turm schießt nicht auf den Gegner vor ihm");
+}
+
+/// Ein Bauknopf beendet ein angefangenes Versetzen, sonst würde das alte Gebäude dorthin versetzt
+#[test]
+fn choosing_a_building_ends_relocating() {
+    let mut p = crate::construction::Placing::default();
+    let old = (Entity::PLACEHOLDER, NetId(5));
+    (p.kind, p.moving) = (Some(BuildingKind::Fabrik), Some(old));
+    p.choose(BuildingKind::Geschuetzturm);
+    assert!(p.kind == Some(BuildingKind::Geschuetzturm) && p.moving.is_none());
+    p.choose(BuildingKind::Geschuetzturm);
+    assert_eq!(p.kind, None, "noch einmal derselbe Knopf hebt die Wahl auf");
+    // dieselbe Art wie das versetzte Gebäude: neu bauen
+    (p.kind, p.moving) = (Some(BuildingKind::Fabrik), Some(old));
+    p.choose(BuildingKind::Fabrik);
+    assert!(p.kind == Some(BuildingKind::Fabrik) && p.moving.is_none());
+}
+
+/// Der Funkmast ist gesperrt, solange einer steht; versetzen lässt er sich trotzdem
+#[test]
+fn locked_buildings_can_still_be_relocated() {
+    use crate::construction::Placing;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).init_resource::<Placing>().init_resource::<crate::campaign::Unlocks>().add_systems(Update, crate::campaign::enforce_unlocks);
+    app.world_mut().resource_mut::<crate::campaign::Unlocks>().buildings[0] = vec![BuildingKind::Fabrik];
+    let mast = app.world_mut().spawn_empty().id();
+    app.world_mut().resource_mut::<Placing>().kind = Some(BuildingKind::Funkmast);
+    app.update();
+    assert_eq!(app.world().resource::<Placing>().kind, None, "neu bauen geht nicht");
+    {
+        let mut p = app.world_mut().resource_mut::<Placing>();
+        (p.kind, p.moving) = (Some(BuildingKind::Funkmast), Some((mast, NetId(5))));
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Placing>().kind, Some(BuildingKind::Funkmast));
+}

@@ -9,10 +9,24 @@
 use crate::components::*;
 use bevy::prelude::*;
 
-/// Weitere Ziele nach dem laufenden Marschbefehl: (Ziel, Befehlsart, Blickrichtung).
-/// Eine Patrouille pendelt endlos und beendet die Schlange.
+/// Ein angehängter Befehl
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    /// `face`: Blickrichtung am Ziel, `pace`: gemeinsames Tempo der Gruppe
+    Move { goal: Vec3, kind: MoveKind, face: f32, pace: Option<f32> },
+    Attack(Entity),
+    /// Rohstofffeld abbauen (nur Sammler)
+    Harvest(Entity),
+}
+
+/// Weitere Befehle nach dem laufenden. Patrouille und Abbauen laufen endlos und beenden die Schlange.
 #[derive(Component, Default, Debug)]
-pub struct Waypoints(pub Vec<(Vec3, MoveKind, Option<f32>)>);
+pub struct Waypoints(pub Vec<Order>);
+
+/// Befehl hinten anhängen; ohne laufenden Befehl arbeitet `follow_orders` ihn sofort ab
+pub fn append_order(ec: &mut EntityCommands, order: Order) {
+    ec.entry::<Waypoints>().or_default().and_modify(move |mut w| w.0.push(order));
+}
 
 /// Pendelt zwischen `a` und `b` (Angriffsmarsch), fährt gerade nach `b`
 #[derive(Component, Debug)]
@@ -118,7 +132,7 @@ pub fn spawn_marker(c: &mut Commands, kind: MarkerKind, pos: Vec3, target: Optio
 
 /// Alle laufenden Befehle aufheben (Stopp)
 pub fn clear_orders(ec: &mut EntityCommands) {
-    ec.remove::<(MoveTo, AttackMove, AttackTarget, AutoTarget, Leash, Waypoints, Patrol, HoldPosition, GroupSpeed, FaceOnArrival)>();
+    ec.remove::<(MoveTo, AttackMove, AttackTarget, AutoTarget, Leash, Breach, Waypoints, Patrol, HoldPosition, GroupSpeed, FaceOnArrival)>();
 }
 
 /// Eine Einheit der Auswahl, wie sie für Gruppenbefehle gebraucht wird
@@ -245,8 +259,8 @@ pub fn issue_group_move(c: &mut Commands, members: &[Member], target: Vec3, line
         let goal = clamp_map(slots[slot]);
         let mut ec = c.entity(m.e);
         if queue {
-            // an die Schlange anhängen; ohne laufenden Befehl wird sie sofort abgearbeitet
-            ec.entry::<Waypoints>().or_default().and_modify(move |mut w| w.0.push((goal, kind, Some(heading))));
+            let pace = (movers.len() > 1).then_some(group_speed);
+            append_order(&mut ec, Order::Move { goal, kind, face: heading, pace });
             continue;
         }
         clear_orders(&mut ec);
@@ -285,31 +299,59 @@ fn clamp_map(p: Vec3) -> Vec3 {
 #[allow(clippy::type_complexity)]
 pub fn follow_orders(
     mut commands: Commands,
-    mut q: Query<(Entity, &Transform, Option<&mut Waypoints>, Option<&mut Patrol>), (Without<MoveTo>, Without<AttackTarget>)>,
+    mut q: Query<(Entity, &Transform, Option<&mut Waypoints>, Option<&mut Patrol>, Option<&mut Harvester>), (Without<MoveTo>, Without<AttackTarget>)>,
+    alive: Query<(), With<Health>>,
+    fields: Query<(), With<ResourceNode>>,
 ) {
-    for (e, t, wp, patrol) in &mut q {
+    for (e, t, wp, patrol, harvester) in &mut q {
         if let Some(mut wp) = wp {
+            // Ziele, die es nicht mehr gibt (zerstört, leergeräumt), überspringen
+            while wp.0.first().is_some_and(|o| match o {
+                Order::Move { .. } => false,
+                Order::Attack(t) => !alive.contains(*t),
+                Order::Harvest(n) => !fields.contains(*n),
+            }) {
+                wp.0.remove(0);
+            }
             if wp.0.is_empty() {
                 commands.entity(e).remove::<Waypoints>();
                 continue;
             }
-            let (goal, kind, face) = wp.0.remove(0);
+            let order = wp.0.remove(0);
             let mut ec = commands.entity(e);
-            ec.insert(MoveTo(goal)).remove::<(HoldPosition, Patrol)>();
-            match kind {
-                MoveKind::Move => {
-                    ec.remove::<AttackMove>();
+            // Reste des vorigen Befehls: eine alte Leine zöge die Einheit sonst nach dem nächsten
+            // Gefecht dorthin zurück, wo sie zuletzt gestanden hat
+            ec.remove::<(HoldPosition, Patrol, AttackMove, AutoTarget, Leash, Breach, GroupSpeed, FaceOnArrival)>();
+            match order {
+                Order::Move { goal, kind, face, pace } => {
+                    ec.insert((MoveTo(goal), FaceOnArrival(face)));
+                    if let Some(v) = pace {
+                        ec.insert(GroupSpeed(v));
+                    }
+                    match kind {
+                        MoveKind::Move => {}
+                        MoveKind::AttackMove => {
+                            ec.insert(AttackMove);
+                        }
+                        MoveKind::Patrol => {
+                            // vom erreichten Punkt aus pendeln; danach kommt nichts mehr
+                            ec.insert((AttackMove, Patrol { a: flat(t.translation), b: goal })).remove::<Waypoints>();
+                        }
+                    }
+                    // ein Sammler baut unterwegs nicht weiter ab
+                    if let Some(mut h) = harvester {
+                        h.leave();
+                    }
                 }
-                MoveKind::AttackMove => {
-                    ec.insert(AttackMove);
+                Order::Attack(t) => {
+                    ec.insert(AttackTarget(t));
                 }
-                MoveKind::Patrol => {
-                    // vom erreichten Punkt aus pendeln; danach kommt nichts mehr
-                    ec.insert((AttackMove, Patrol { a: flat(t.translation), b: goal })).remove::<Waypoints>();
+                Order::Harvest(n) => {
+                    if let Some(mut h) = harvester {
+                        h.send_to(n);
+                    }
+                    ec.remove::<Waypoints>();
                 }
-            }
-            if let Some(h) = face {
-                ec.insert(FaceOnArrival(h));
             }
             continue;
         }

@@ -16,7 +16,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 /// Die Nebel-Textur (R: Helligkeit 0 = unerkundet, ~0.5 = erkundet, 1 = in Sicht)
 pub const FOG_TEXTURE: Handle<Image> = uuid_handle!("6f1d2c3a-8b4e-4f7a-9c2d-1e5f3a7b9c11");
 
-/// Zellen je Kante (1 m je Zelle über das ganze Spielfeld)
+/// Zellen je Kante (1 m je Zelle über das ganze Spielfeld). Die Shader lesen die Kartengröße aus
+/// der Texturgröße ab (terrain.wesl, wind_fragment.wesl), es muss also bei 1 m bleiben.
 pub fn grid_n() -> usize {
     (2.0 * map_half()) as usize
 }
@@ -59,6 +60,20 @@ impl FogGrid {
 
     pub fn explored(&self, p: Vec3) -> bool {
         cell(p).is_none_or(|i| self.explored[i])
+    }
+
+    /// Erkundetes Gelände zum Speichern
+    pub fn explored_cells(&self) -> &[bool] {
+        &self.explored
+    }
+
+    /// Erkundetes Gelände aus einem Spielstand übernehmen. Passt die Größe nicht (Stand ohne
+    /// Nebel, andere Karte), bleibt alles unerkundet.
+    pub fn restore(&mut self, explored: &[bool]) {
+        if explored.len() == self.explored.len() {
+            self.explored.copy_from_slice(explored);
+            self.fresh = true;
+        }
     }
 
     /// Kreis aufdecken

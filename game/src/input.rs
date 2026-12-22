@@ -662,7 +662,7 @@ pub fn mouse_commands(
         && members.iter().any(|m| m.armed)
         && let Ok(target_id) = ids.get(target)
     {
-        outbox.push(Cmd::Attack { units: id_list(&mut members.iter().filter(|m| m.armed)), target: *target_id });
+        outbox.push(Cmd::Attack { units: id_list(&mut members.iter().filter(|m| m.armed)), target: *target_id, queue: shift });
         spawn_marker(&mut commands, MarkerKind::Attack, gp, Some(target));
         return;
     }
@@ -698,7 +698,7 @@ pub fn mouse_commands(
         && members.iter().any(|m| m.harvester)
         && let Ok(node_id) = ids.get(node_e)
     {
-        outbox.push(Cmd::Harvest { units: id_list(&mut members.iter().filter(|m| m.harvester)), node: *node_id });
+        outbox.push(Cmd::Harvest { units: id_list(&mut members.iter().filter(|m| m.harvester)), node: *node_id, queue: shift });
         let rest = id_list(&mut members.iter().filter(|m| !m.harvester));
         if !rest.is_empty() {
             outbox.push(Cmd::Move { units: rest, target: gp, line: None, kind, queue: shift });
@@ -941,13 +941,17 @@ pub fn draw_orders(
             from = to;
         }
         if let Some(w) = wp {
-            for (p, kind, _) in &w.0 {
-                let kind = match kind {
-                    MoveKind::Move => MarkerKind::Move,
-                    MoveKind::AttackMove => MarkerKind::AttackMove,
-                    MoveKind::Patrol => MarkerKind::Patrol,
+            for order in &w.0 {
+                let (p, kind) = match *order {
+                    Order::Move { goal, kind: MoveKind::Move, .. } => (goal, MarkerKind::Move),
+                    Order::Move { goal, kind: MoveKind::AttackMove, .. } => (goal, MarkerKind::AttackMove),
+                    Order::Move { goal, kind: MoveKind::Patrol, .. } => (goal, MarkerKind::Patrol),
+                    Order::Attack(e) | Order::Harvest(e) => {
+                        let Ok(t) = targets.get(e) else { continue };
+                        (t.translation(), if matches!(order, Order::Attack(_)) { MarkerKind::Attack } else { MarkerKind::Move })
+                    }
                 };
-                let to = lift(*p);
+                let to = lift(p);
                 gizmos.line(from, to, kind.color().with_alpha(0.5));
                 ring(&mut gizmos, to, 0.4, kind.color().with_alpha(0.7));
                 from = to;

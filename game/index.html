@@ -54,20 +54,48 @@
       return origFetch(input, init);
     };
 
-    // Verliert der Browser die Grafik (WebGL-Kontext weg, z. B. bei Überlastung der Grafikkarte),
-    // kann das Spiel nicht weiterzeichnen. Statt eines schwarzen Bildes einen Hinweis mit
-    // Neu-laden-Knopf zeigen.
-    document.getElementById('game').addEventListener('webglcontextlost', () => {
+    // Hinweis über das ganze Fenster mit Neu-laden-Knopf; der erste bleibt stehen
+    const fail = (title, text) => {
       if (document.getElementById('gl-lost')) return;
+      const loading = document.getElementById('loading');
+      if (loading) loading.style.display = 'none';
       const box = document.createElement('div');
       box.id = 'gl-lost';
-      box.innerHTML = 'Grafik abgestürzt'
-        + '<small>Der Browser hat die Verbindung zur Grafikkarte verloren, meist wegen Überlastung.<br>'
-        + 'Das laufende Gefecht lässt sich leider nicht fortsetzen.</small>'
-        + '<button type="button">Neu laden</button>';
+      box.innerHTML = `${title}<small>${text}</small><button type="button">Neu laden</button>`;
       box.querySelector('button').addEventListener('click', () => location.reload());
       document.body.appendChild(box);
+    };
+
+    // Verliert der Browser die Grafik (WebGL-Kontext weg, z. B. bei Überlastung der Grafikkarte),
+    // kann das Spiel nicht weiterzeichnen. Statt eines schwarzen Bildes einen Hinweis zeigen und das
+    // Spiel anhalten: sonst liefe die Partie unsichtbar weiter, überschriebe mit der automatischen
+    // Sicherung den Spielstand und belegte immer mehr Speicher.
+    document.getElementById('game').addEventListener('webglcontextlost', () => {
+      window.requestAnimationFrame = () => 0;
+      (window.__audioContexts || []).splice(0).forEach((c) => c.suspend());
+      fail('Grafik abgestürzt',
+        'Der Browser hat die Verbindung zur Grafikkarte verloren, meist wegen Überlastung.<br>'
+        + 'Das laufende Gefecht lässt sich leider nicht fortsetzen.');
     });
+
+    // Ohne WebGL 2 startet das Spiel nicht und bliebe für immer bei „wird geladen …“. Browser sperren
+    // es auch, wenn die Grafik kurz hintereinander mehrmals abgestürzt ist.
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      fail('Keine 3D-Grafik verfügbar',
+        'Das Spiel braucht WebGL 2, der Browser stellt es gerade nicht bereit.<br>'
+        + 'Meist hilft es, den Browser neu zu starten, die Hardwarebeschleunigung einzuschalten<br>'
+        + 'oder einen aktuellen Chrome, Edge oder Firefox zu nehmen.');
+    }
+    // Andere Fehler beim Start (z. B. Spieldatei nicht geladen), solange noch „wird geladen …“ steht
+    const startFailed = (err) => {
+      const fatal = [WebAssembly.RuntimeError, WebAssembly.CompileError, WebAssembly.LinkError, TypeError];
+      const l = document.getElementById('loading');
+      if (fatal.some((t) => err instanceof t) && l && getComputedStyle(l).display !== 'none') {
+        fail('Das Spiel konnte nicht starten', 'Bitte die Seite neu laden. Hilft das nicht, den Browser neu starten.');
+      }
+    };
+    window.addEventListener('error', (e) => startFailed(e.error));
+    window.addEventListener('unhandledrejection', (e) => startFailed(e.reason));
 
     // Kein Browser-Kontextmenü im Spiel: Rechtsklick und (auf dem Mac) Strg+Klick sind Spielbefehle
     document.addEventListener('contextmenu', (e) => e.preventDefault());

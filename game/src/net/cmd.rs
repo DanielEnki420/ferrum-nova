@@ -4,7 +4,7 @@
 //! `NetId` benannt, Positionen als exaktes Bitmuster übertragen.
 
 use crate::components::*;
-use crate::orders::{clear_orders, issue_group_move, HoldPosition, Member, MoveKind, Rally};
+use crate::orders::{append_order, clear_orders, issue_group_move, HoldPosition, Member, MoveKind, Order, Rally};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -12,9 +12,9 @@ use bevy::prelude::*;
 pub enum Cmd {
     /// Gruppe bewegen (mit Formation); `line`: gezogene Frontlinie; `queue`: anhängen
     Move { units: Vec<NetId>, target: Vec3, line: Option<(Vec3, Vec3)>, kind: MoveKind, queue: bool },
-    Attack { units: Vec<NetId>, target: NetId },
+    Attack { units: Vec<NetId>, target: NetId, queue: bool },
     /// Sammler auf ein Rohstofffeld
-    Harvest { units: Vec<NetId>, node: NetId },
+    Harvest { units: Vec<NetId>, node: NetId, queue: bool },
     Stop { units: Vec<NetId> },
     Hold { units: Vec<NetId> },
     Rally { hq: NetId, pos: Vec3, node: Option<NetId> },
@@ -129,15 +129,17 @@ impl Writer {
                 });
                 self.u8(*queue as u8);
             }
-            Cmd::Attack { units, target } => {
+            Cmd::Attack { units, target, queue } => {
                 self.u8(2);
                 self.ids(units);
                 self.u32(target.0);
+                self.u8(*queue as u8);
             }
-            Cmd::Harvest { units, node } => {
+            Cmd::Harvest { units, node, queue } => {
                 self.u8(3);
                 self.ids(units);
                 self.u32(node.0);
+                self.u8(*queue as u8);
             }
             Cmd::Stop { units } => {
                 self.u8(4);
@@ -241,8 +243,8 @@ impl<'a> Reader<'a> {
                 };
                 Cmd::Move { units, target, line, kind, queue: self.u8()? != 0 }
             }
-            2 => Cmd::Attack { units: self.ids()?, target: NetId(self.u32()?) },
-            3 => Cmd::Harvest { units: self.ids()?, node: NetId(self.u32()?) },
+            2 => Cmd::Attack { units: self.ids()?, target: NetId(self.u32()?), queue: self.u8()? != 0 },
+            3 => Cmd::Harvest { units: self.ids()?, node: NetId(self.u32()?), queue: self.u8()? != 0 },
             4 => Cmd::Stop { units: self.ids()? },
             5 => Cmd::Hold { units: self.ids()? },
             6 => {
@@ -286,7 +288,6 @@ pub fn decode(data: &[u8]) -> Option<Vec<Cmd>> {
 
 // ------------------------------------------------------------------ Anwenden
 
-/// Befehle des Ticks ausführen. Es zählen nur eigene Einheiten des jeweiligen Teams.
 /// Punkt aus einem Befehl: nur endliche Werte, auf die Karte begrenzt. Befehle kommen im Duell
 /// vom anderen Rechner; ungültige Zahlen (NaN, unendlich, weit draußen) dürfen das Spiel nicht
 /// stören. Beide Rechner wenden dieselbe Regel an, die Simulation bleibt gleich.
@@ -299,6 +300,8 @@ fn clean_rot(rot: Option<Quat>) -> Option<Quat> {
     rot.filter(|q| q.is_finite() && q.length_squared() > 1e-6).map(|q| q.normalize())
 }
 
+/// Befehle des Ticks ausführen. Es zählen nur eigene Einheiten des jeweiligen Teams.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_cmds(
     mut commands: Commands,
     mut cmds: ResMut<TickCmds>,
@@ -337,34 +340,45 @@ pub fn apply_cmds(
                 if kind == MoveKind::Move && !queue {
                     for m in ms.iter().filter(|m| m.harvester) {
                         if let Ok(mut h) = harvesters.get_mut(m.e) {
-                            h.state = HarvestState::Idle;
-                            h.node = None;
+                            h.leave();
                         }
                     }
                 }
             }
-            Cmd::Attack { units: list, target } => {
+            Cmd::Attack { units: list, target, queue } => {
                 let Some(&t) = map.get(&target).filter(|t| targets.contains(**t)) else { continue };
                 for m in members(&list).iter().filter(|m| m.armed) {
                     let mut ec = commands.entity(m.e);
+                    if queue {
+                        append_order(&mut ec, Order::Attack(t));
+                        continue;
+                    }
                     clear_orders(&mut ec);
                     ec.insert(AttackTarget(t));
                 }
             }
-            Cmd::Harvest { units: list, node } => {
+            Cmd::Harvest { units: list, node, queue } => {
                 let Some(&n) = map.get(&node).filter(|n| nodes.contains(**n)) else { continue };
                 for m in members(&list).iter().filter(|m| m.harvester) {
-                    if let Ok(mut h) = harvesters.get_mut(m.e) {
-                        h.node = Some(n);
-                        h.auto = false;
-                        h.state = HarvestState::ToNode;
+                    let mut ec = commands.entity(m.e);
+                    if queue {
+                        append_order(&mut ec, Order::Harvest(n));
+                        continue;
                     }
-                    clear_orders(&mut commands.entity(m.e));
+                    if let Ok(mut h) = harvesters.get_mut(m.e) {
+                        h.send_to(n);
+                    }
+                    clear_orders(&mut ec);
                 }
             }
             Cmd::Stop { units: list } => {
                 for m in members(&list) {
                     clear_orders(&mut commands.entity(m.e));
+                    // Sammler warten, bis sie wieder einen Befehl bekommen
+                    if let Ok(mut h) = harvesters.get_mut(m.e) {
+                        h.leave();
+                        h.state = HarvestState::Parked;
+                    }
                 }
             }
             Cmd::Hold { units: list } => {
@@ -424,8 +438,9 @@ mod tests {
                 queue: true,
             },
             Cmd::Move { units: vec![], target: Vec3::ZERO, line: None, kind: MoveKind::AttackMove, queue: false },
-            Cmd::Attack { units: vec![NetId(1)], target: NetId(99) },
-            Cmd::Harvest { units: vec![NetId(5)], node: NetId(2) },
+            Cmd::Attack { units: vec![NetId(1)], target: NetId(99), queue: false },
+            Cmd::Attack { units: vec![NetId(1)], target: NetId(99), queue: true },
+            Cmd::Harvest { units: vec![NetId(5)], node: NetId(2), queue: true },
             Cmd::Stop { units: vec![NetId(8), NetId(9)] },
             Cmd::Hold { units: vec![NetId(10)] },
             Cmd::Rally { hq: NetId(0), pos: Vec3::new(5.5, 0.0, -5.5), node: None },
