@@ -4,6 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Ferrum Nova</title>
+    <!-- Symbol im Browser-Tab, gemeinsam mit der Website; .ico für Browser ohne SVG-Symbole.
+         Nur kopieren lassen: Mit rel="icon" streicht Trunk die Angaben sizes und type. -->
+    <link data-trunk rel="copy-file" href="../web/public/favicon.ico" />
+    <link data-trunk rel="copy-file" href="../web/public/favicon.svg" />
+    <link rel="icon" sizes="32x32" href="favicon.ico" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link data-trunk rel="copy-dir" href="assets" />
     <link data-trunk rel="rust" data-wasm-opt="s" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
   <style>
