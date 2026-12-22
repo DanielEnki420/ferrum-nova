@@ -493,8 +493,11 @@ pub struct NewsPanel;
 const NEWS_KEY: &str = "ferrum-nova-news";
 /// Neuigkeiten der aktuellen Version (bei jedem Release anpassen)
 const NEWS: &[&str] = &[
-    "Retina-Bildschirme: deutlich flüssigeres Bild, die Oberfläche bleibt gestochen scharf.",
-    "Volle 3D-Schärfe auf Wunsch mit ?scharf=1 in der Adresse.",
+    "Der Kriegsnebel stimmt jetzt auf allen Kartengrößen.",
+    "Einheiten führen Angriffsmarsch und Angriffsbefehle zuverlässig zu Ende.",
+    "Shift+Rechtsklick hängt auch Angriffe und Rohstofffelder an.",
+    "Sammler behalten ihre Ladung und bleiben bei „Stopp“ stehen.",
+    "Erkundetes Gelände bleibt nach dem Laden aufgedeckt.",
 ];
 #[derive(Component)]
 pub struct DiffHint;
